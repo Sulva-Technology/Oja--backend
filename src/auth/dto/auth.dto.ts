@@ -20,6 +20,11 @@ export class RegisterDto extends LoginDto {
   @ApiProperty({ required: false })
   @IsString()
   @IsOptional()
+  name?: string;
+
+  @ApiProperty({ required: false })
+  @IsString()
+  @IsOptional()
   referralCode?: string;
 }
 

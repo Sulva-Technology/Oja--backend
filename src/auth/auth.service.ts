@@ -41,9 +41,16 @@ export class AuthService {
     });
 
     return {
+      accessToken,
       access_token: accessToken,
       refresh_token: refreshToken,
-      role: user.role
+      role: user.role,
+      user: {
+        id: user.id,
+        email: user.email,
+        role: user.role,
+        name: user.name ?? undefined,
+      },
     };
   }
 
