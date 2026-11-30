@@ -8,6 +8,7 @@ import { ChatModule } from './chat/chat.module';
 import { ReferralsModule } from './referrals/referrals.module';
 import { HealthModule } from './health/health.module';
 import { PaymentsModule } from './payments/payments.module';
+import { JobsModule } from './jobs/jobs.module';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { PaymentsModule } from './payments/payments.module';
     ReferralsModule,
     HealthModule,
     PaymentsModule,
+    JobsModule,
   ],
   controllers: [],
   providers: [],
