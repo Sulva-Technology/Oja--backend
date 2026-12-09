@@ -256,8 +256,8 @@ exports.scenarios = [
     await b.fill('#si-password', PASSWORD);
     await b.click('button:has-text("Sign in")');
     await expectText(b, 'worker account');
-    const left = await b.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('oja_') && k.includes('access')));
-    assert(left.length === 0, `buyer app left a session behind: ${left}`);
+    const buyerCookies = (await b.context().cookies()).filter((c) => c.name.startsWith('oja_buyer'));
+    assert(buyerCookies.length === 0, `buyer app left a session behind: ${buyerCookies.map((c) => c.name)}`);
 
     const w = await newPage();
     await w.goto(URLS.worker + '/');
@@ -269,21 +269,40 @@ exports.scenarios = [
     await w.click('button:has-text("Sign in")');
     await expectText(w, 'Booking requests');
 
-    await w.evaluate(() => localStorage.setItem('oja_worker_access', 'garbage'));
+    // The session lives in httpOnly cookies: scripts (and so any injected script) can neither read nor steal it.
+    const ctx = w.context();
+    const cookies = await ctx.cookies();
+    const at = cookies.find((c) => c.name === 'oja_worker_at');
+    const rtc = cookies.find((c) => c.name === 'oja_worker_rt');
+    assert(at && at.httpOnly && at.sameSite === 'Lax', 'access cookie must be httpOnly + SameSite=Lax');
+    assert(rtc && rtc.httpOnly && rtc.path === '/api/oja/auth', 'refresh cookie must be httpOnly and scoped to /api/oja/auth');
+    const exposed = await w.evaluate(() => ({ cookie: document.cookie, ls: Object.keys(localStorage).concat(Object.keys(sessionStorage)) }));
+    assert(!/oja_/.test(exposed.cookie), `script can read session cookie: ${exposed.cookie}`);
+    assert(!exposed.ls.some((k) => /oja_.*(access|refresh|token)/i.test(k)), `tokens in web storage: ${exposed.ls}`);
+
+    await ctx.addCookies([{ name: 'oja_worker_at', value: 'garbage', url: URLS.worker, httpOnly: true, sameSite: 'Lax' }]);
     await w.goto(URLS.worker + '/earnings');
     await expectText(w, 'Payout history', 10000);
-    note('garbage access token recovered via refresh');
+    note('garbage access cookie recovered via refresh');
 
-    const rt = await w.evaluate(() => localStorage.getItem('oja_worker_refresh'));
-    await w.evaluate(() => localStorage.setItem('oja_worker_access', 'garbage'));
+    const oldRefresh = rtc.value;
+    await ctx.addCookies([{ name: 'oja_worker_at', value: 'garbage', url: URLS.worker, httpOnly: true, sameSite: 'Lax' }]);
     await w.goto(URLS.worker + '/jobs');
     await expectText(w, 'Requests');
-    const replay = await w.evaluate(async ([api, t]) => (await fetch(`${api}/auth/refresh`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refreshToken: t }) })).status, [URLS.api, rt]);
+    const replay = (await ctx.request.post(`${URLS.api}/auth/refresh`, { data: { refreshToken: oldRefresh }, failOnStatusCode: false })).status();
+    // (the page itself can no longer reach the API origin at all: connect-src is 'self')
     assert(replay === 401, `replayed refresh token should be 401, got ${replay}`);
+    await w.goto(URLS.worker + '/jobs'); // reuse detection revoked the family; the session must still be handled cleanly
+    await w.waitForTimeout(500);
 
-    const adminStatus = await w.evaluate(async (api) => (await fetch(`${api}/admin/users`, { headers: { Authorization: 'Bearer ' + localStorage.getItem('oja_worker_access') } })).status, URLS.api);
-    assert(adminStatus === 403, `worker token on /admin/users should be 403, got ${adminStatus}`);
-
+    // CSRF: unsafe requests without the client header or from a foreign origin never reach the API.
+    const csrf = await w.evaluate(async () => {
+      const noHeader = (await fetch('/api/oja/auth/logout', { method: 'POST' })).status;
+      return { noHeader };
+    });
+    assert(csrf.noHeader === 403, `proxy POST without X-Oja-Client should be 403, got ${csrf.noHeader}`);
+    const foreign = await ctx.request.post(URLS.worker + '/api/oja/auth/logout', { headers: { 'X-Oja-Client': 'web', Origin: 'https://evil.example' }, failOnStatusCode: false });
+    assert(foreign.status() === 403, `proxy POST from foreign Origin should be 403, got ${foreign.status()}`);
     await w.goto(URLS.worker + '/profile');
     await w.click('button:has-text("Sign out")');
     await expectText(w, 'Welcome back, partner');

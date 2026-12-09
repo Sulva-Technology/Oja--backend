@@ -2,7 +2,7 @@
 # Boots the whole stack for the browser suite: migrates + seeds a database, starts the API (mock payments, console mail)
 # and the three portals. Usage:  DATABASE_URL=postgresql://… ./stack.sh [start|stop]
 # Expects the repos side by side (…/Oja--backend, …/Oja-Marketplace, …/Oja-worker-s-portal, …/Oja-Admin-portal),
-# each with dependencies installed and, for the portals, already built with NEXT_PUBLIC_API_URL=http://localhost:3001/api/v1.
+# each with dependencies installed and, for the portals, already built with OJA_API_URL=http://localhost:3001/api/v1.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKEND="$(cd "$HERE/.." && pwd)"
@@ -34,7 +34,7 @@ node dist/seed.js
 nohup node dist/main.js > "$RUN/api.log" 2>&1 < /dev/null & echo $! > "$RUN/api.pid"
 
 start_portal() { # dir port
-  (cd "$ROOT/$1" && nohup npx next start -p "$2" > "$RUN/$1.log" 2>&1 < /dev/null & echo $! > "$RUN/$1.pid")
+  (cd "$ROOT/$1" && OJA_API_URL=http://localhost:3001/api/v1 nohup npx next start -p "$2" > "$RUN/$1.log" 2>&1 < /dev/null & echo $! > "$RUN/$1.pid")
 }
 start_portal Oja-Marketplace 3000
 start_portal Oja-worker-s-portal 3002
