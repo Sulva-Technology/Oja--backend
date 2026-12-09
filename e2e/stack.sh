@@ -39,6 +39,11 @@ start_portal() { # dir port
 start_portal Oja-Marketplace 3000
 start_portal Oja-worker-s-portal 3002
 start_portal Oja-Admin-portal 3003
+# The public landing page (optional): it refuses to start without its two portal URLs.
+if [ -d "$ROOT/Oja-landing-page/.next" ]; then
+  (cd "$ROOT/Oja-landing-page" && NEXT_PUBLIC_MARKETPLACE_URL=http://localhost:3000 NEXT_PUBLIC_WORKER_PORTAL_URL=http://localhost:3002 \
+    nohup npx next start -p 3004 > "$RUN/landing.log" 2>&1 < /dev/null & echo $! > "$RUN/landing.pid")
+fi
 
 for url in http://localhost:3001/api/v1/health http://localhost:3000 http://localhost:3002 http://localhost:3003; do
   for _ in $(seq 1 60); do curl -fsS -o /dev/null "$url" && break; sleep 1; done

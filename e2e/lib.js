@@ -11,6 +11,7 @@ const URLS = {
   buyer: env('E2E_BUYER_URL', 'http://localhost:3000'),
   worker: env('E2E_WORKER_URL', 'http://localhost:3002'),
   admin: env('E2E_ADMIN_URL', 'http://localhost:3003'),
+  landing: env('E2E_LANDING_URL', 'http://localhost:3004'),
 };
 const ADMIN = { email: env('E2E_ADMIN_EMAIL', 'admin@oja.test'), password: env('E2E_ADMIN_PASSWORD', 'Admin12345pass') };
 const PASSWORD = 'Passw0rdTest1';

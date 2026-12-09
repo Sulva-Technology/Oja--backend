@@ -60,7 +60,7 @@ Note BVN/NIN are sensitive: get a lawyer's view and add them to the Privacy Poli
 
 ## 7. Run the browser suite in CI
 
-Add a repository secret `E2E_REPO_TOKEN` (fine-grained PAT, read-only *Contents* on the three portal repos) to
+Add a repository secret `E2E_REPO_TOKEN` (fine-grained PAT, read-only *Contents* on the four front-end repos) to
 `Oja--backend`; `.github/workflows/e2e.yml` then runs nightly and on demand. Until then run it locally (`e2e/README.md`).
 
 ## 8. Production basics that are yours to switch on

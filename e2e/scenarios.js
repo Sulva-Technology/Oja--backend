@@ -1,6 +1,7 @@
 // Each scenario drives real UIs against the real API. They run in order and share state `S`
 // (the worker onboarded in scenario 1 is the one every later booking uses).
 const { URLS, ADMIN, PASSWORD, ID_PNG, mailLink, totp } = require('./lib');
+const AxeBuilder = require('@axe-core/playwright').default;
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -310,5 +311,52 @@ exports.scenarios = [
     await expectText(a, S.worker.email);
     await a.click('[role=tab]:has-text("Buyers")');
     await expectText(a, S.buyer.email);
+  }],
+
+  ['accessibility: no serious or critical WCAG 2.1 AA violations on any screen', async ({ newPage }) => {
+    const problems = [];
+    const scan = async (page, label) => {
+      await page.waitForTimeout(1000); // let data-driven content settle
+      const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+      for (const v of r.violations.filter((x) => ['serious', 'critical'].includes(x.impact))) {
+        const n = v.nodes[0];
+        const d = (n.any && n.any[0] && n.any[0].data) || {};
+        problems.push(`${label}: ${v.id} x${v.nodes.length}${d.contrastRatio ? ` (${d.fgColor} on ${d.bgColor} = ${d.contrastRatio}:1)` : ''} e.g. ${(n.html || '').slice(0, 90).replace(/\n/g, ' ')}`);
+      }
+    };
+
+    // Sign-in screens, as a stranger sees them.
+    for (const [label, url] of [['buyer sign-in', URLS.buyer + '/'], ['worker sign-in', URLS.worker + '/'], ['admin sign-in', URLS.admin + '/']]) {
+      const p = await newPage(label.startsWith('admin') ? { width: 1280, height: 900 } : undefined);
+      await p.goto(url);
+      await scan(p, label);
+      await p.close();
+    }
+
+    const { buyer: b, worker: w, admin: a } = S.pages;
+    for (const r of ['/', '/search', '/bookings', '/messages', '/profile', '/posted-jobs']) { await b.goto(URLS.buyer + r); await scan(b, 'buyer ' + r); }
+    for (const r of ['/', '/jobs', '/earnings', '/payouts', '/messages', '/calendar', '/profile', '/settings', '/help']) { await w.goto(URLS.worker + r); await scan(w, 'worker ' + r); }
+    for (const r of ['/', '/users', '/verification', '/transactions', '/disputes', '/reports', '/categories', '/analytics', '/settings']) { await a.goto(URLS.admin + r); await scan(a, 'admin ' + r); }
+    assert(problems.length === 0, 'accessibility violations:\n      ' + problems.join('\n      '));
+  }],
+
+  ['public site: landing and legal pages render, make no third-party requests, and pass accessibility', async ({ newPage }) => {
+    const p = await newPage({ width: 1280, height: 900 });
+    const foreign = [];
+    const consoleErrors = [];
+    p.on('request', (r) => { const u = new URL(r.url()); if (!['localhost', '127.0.0.1'].includes(u.hostname) && u.protocol.startsWith('http')) foreign.push(r.url()); });
+    p.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text().slice(0, 160)); });
+    p.on('response', (r) => { if (r.status() >= 400) consoleErrors.push(`${r.status()} ${r.url()}`); });
+    const problems = [];
+    for (const [route, mustShow] of [['/', 'Find trusted help'], ['/terms', 'Terms of Service'], ['/privacy', 'Privacy Policy']]) {
+      await p.goto(URLS.landing + route);
+      await expectText(p, mustShow); // would catch a crashed client render ("This page couldn't load")
+      await p.waitForTimeout(1500);
+      const r = await new AxeBuilder({ page: p }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+      for (const v of r.violations.filter((x) => ['serious', 'critical'].includes(x.impact))) problems.push(`landing ${route}: ${v.id} x${v.nodes.length} e.g. ${(v.nodes[0].html || '').slice(0, 90)}`);
+    }
+    assert(foreign.length === 0, `landing page contacted third parties (blocked by CSP and a privacy/availability risk): ${foreign.join(', ')}`);
+    assert(consoleErrors.length === 0, `landing page logged console errors: ${consoleErrors.join(' | ')}`);
+    assert(problems.length === 0, 'landing accessibility violations:\n      ' + problems.join('\n      '));
   }],
 ];

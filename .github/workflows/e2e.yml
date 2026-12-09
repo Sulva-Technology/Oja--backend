@@ -1,13 +1,13 @@
 name: Browser E2E
 
 # Drives the real buyer, worker and admin portals against the real API and a real Postgres, in Chromium.
-# It needs read access to the three portal repos, so it only runs when the E2E_REPO_TOKEN secret exists
-# (a fine-grained personal access token with read-only "Contents" on those repos).
+# It needs read access to the four front-end repos, so it only runs when the E2E_REPO_TOKEN secret exists
+# (a fine-grained personal access token with read-only "Contents" on the front-end repos).
 on:
   workflow_dispatch:
     inputs:
       portals_ref:
-        description: Branch of the three portal repos to test
+        description: Branch of the four front-end repos to test
         default: main
   schedule:
     - cron: '17 3 * * *'
@@ -18,6 +18,7 @@ permissions:
 env:
   NEXT_PUBLIC_API_URL: http://localhost:3001/api/v1
   NEXT_PUBLIC_WORKER_PORTAL_URL: http://localhost:3002
+  NEXT_PUBLIC_MARKETPLACE_URL: http://localhost:3000
   NEXT_TELEMETRY_DISABLED: '1'
 
 jobs:
@@ -67,6 +68,14 @@ jobs:
           token: ${{ secrets.E2E_REPO_TOKEN }}
           path: Oja-Admin-portal
 
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.run == 'true'
+        with:
+          repository: Sulva-Technology/Oja-landing-page
+          ref: ${{ inputs.portals_ref || 'main' }}
+          token: ${{ secrets.E2E_REPO_TOKEN }}
+          path: Oja-landing-page
+
       - uses: actions/setup-node@v4
         if: steps.gate.outputs.run == 'true'
         with:
@@ -75,9 +84,9 @@ jobs:
       - name: Install and build
         if: steps.gate.outputs.run == 'true'
         run: |
-          for d in Oja--backend Oja-Marketplace Oja-worker-s-portal Oja-Admin-portal; do (cd "$d" && npm ci); done
+          for d in Oja--backend Oja-Marketplace Oja-worker-s-portal Oja-Admin-portal Oja-landing-page; do (cd "$d" && npm ci); done
           (cd Oja--backend && npm run build)
-          for d in Oja-Marketplace Oja-worker-s-portal Oja-Admin-portal; do (cd "$d" && npm run build); done
+          for d in Oja-Marketplace Oja-worker-s-portal Oja-Admin-portal Oja-landing-page; do (cd "$d" && npm run build); done
           (cd Oja--backend/e2e && npm install && npx playwright install --with-deps chromium)
 
       - name: Start the stack

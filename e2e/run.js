@@ -17,7 +17,7 @@ const { scenarios } = require('./scenarios');
       console.log(`  ✓ passed (${((Date.now() - started) / 1000).toFixed(1)}s)`);
     } catch (e) {
       failed++;
-      console.log(`  ✗ FAILED: ${String(e.message).split('\n').slice(0, 6).join(' | ')}`);
+      console.log(`  ✗ FAILED: ${String(e.message).split('\n').slice(0, 60).join('\n')}`);
       for (const ctx of env.browser.contexts()) {
         for (const [n, p] of ctx.pages().entries()) {
           await p.screenshot({ path: path.join(ARTIFACTS, `fail-${i + 1}-${n}.png`) }).catch(() => undefined);
