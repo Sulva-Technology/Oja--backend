@@ -1,0 +1,12 @@
+{
+  "name": "oja-e2e",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Browser end-to-end suite: drives the real buyer, worker and admin portals against a real API and database.",
+  "scripts": {
+    "test": "node run.js"
+  },
+  "dependencies": {
+    "playwright": "^1.49.0"
+  }
+}

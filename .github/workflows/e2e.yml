@@ -1,0 +1,103 @@
+name: Browser E2E
+
+# Drives the real buyer, worker and admin portals against the real API and a real Postgres, in Chromium.
+# It needs read access to the three portal repos, so it only runs when the E2E_REPO_TOKEN secret exists
+# (a fine-grained personal access token with read-only "Contents" on those repos).
+on:
+  workflow_dispatch:
+    inputs:
+      portals_ref:
+        description: Branch of the three portal repos to test
+        default: main
+  schedule:
+    - cron: '17 3 * * *'
+
+permissions:
+  contents: read
+
+env:
+  NEXT_PUBLIC_API_URL: http://localhost:3001/api/v1
+  NEXT_PUBLIC_WORKER_PORTAL_URL: http://localhost:3002
+  NEXT_TELEMETRY_DISABLED: '1'
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: oja_e2e
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - name: Check token
+        id: gate
+        env:
+          TOKEN: ${{ secrets.E2E_REPO_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then echo "E2E_REPO_TOKEN is not set; skipping."; echo "run=false" >> "$GITHUB_OUTPUT"; else echo "run=true" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.run == 'true'
+        with:
+          path: Oja--backend
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.run == 'true'
+        with:
+          repository: Sulva-Technology/Oja-Marketplace
+          ref: ${{ inputs.portals_ref || 'main' }}
+          token: ${{ secrets.E2E_REPO_TOKEN }}
+          path: Oja-Marketplace
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.run == 'true'
+        with:
+          repository: Sulva-Technology/Oja-worker-s-portal
+          ref: ${{ inputs.portals_ref || 'main' }}
+          token: ${{ secrets.E2E_REPO_TOKEN }}
+          path: Oja-worker-s-portal
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.run == 'true'
+        with:
+          repository: Sulva-Technology/Oja-Admin-portal
+          ref: ${{ inputs.portals_ref || 'main' }}
+          token: ${{ secrets.E2E_REPO_TOKEN }}
+          path: Oja-Admin-portal
+
+      - uses: actions/setup-node@v4
+        if: steps.gate.outputs.run == 'true'
+        with:
+          node-version: 22
+
+      - name: Install and build
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          for d in Oja--backend Oja-Marketplace Oja-worker-s-portal Oja-Admin-portal; do (cd "$d" && npm ci); done
+          (cd Oja--backend && npm run build)
+          for d in Oja-Marketplace Oja-worker-s-portal Oja-Admin-portal; do (cd "$d" && npm run build); done
+          (cd Oja--backend/e2e && npm install && npx playwright install --with-deps chromium)
+
+      - name: Start the stack
+        if: steps.gate.outputs.run == 'true'
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/oja_e2e
+        run: Oja--backend/e2e/stack.sh start
+
+      - name: Run the browser suite
+        if: steps.gate.outputs.run == 'true'
+        env:
+          E2E_API_LOG: ${{ github.workspace }}/Oja--backend/e2e/.run/api.log
+        run: cd Oja--backend/e2e && node run.js
+
+      - name: Upload evidence
+        if: always() && steps.gate.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts
+          path: |
+            Oja--backend/e2e/artifacts
+            Oja--backend/e2e/.run/*.log
+          if-no-files-found: ignore

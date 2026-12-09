@@ -8,3 +8,4 @@ coverage
 test
 *.md
 docker-compose.yml
+e2e
