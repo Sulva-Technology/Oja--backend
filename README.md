@@ -71,6 +71,10 @@ docker compose up --build     # API + Postgres in containers
 - [ ] Alerts on 5xx rate, `/health/ready`, and `failedMoneyMovements > 0` in `GET /admin/overview`
 - [ ] Super-admin has 2FA enabled
 
+See **[docs/OPERATOR-ACTIONS.md](docs/OPERATOR-ACTIONS.md)** for the steps only you can do (live keys, legal sign-off, purging old history, KYC provider) with exact instructions.
+
+Browser end-to-end suite: [e2e/README.md](e2e/README.md).
+
 ## Operations runbook
 
 | Situation | What to do |
