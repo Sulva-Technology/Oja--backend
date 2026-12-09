@@ -1,6 +1,6 @@
 import * as speakeasy from 'speakeasy';
 import { MailService } from '../src/mail/mail.service';
-import { PASSWORD, auth, category, closeApp, createTestApp, future, login, makeAdmin, register, resetDb, TestCtx, verifiedWorker, webhook } from './helpers';
+import { PASSWORD, PNG, auth, category, closeApp, createTestApp, future, login, makeAdmin, register, resetDb, TestCtx, verifiedWorker, webhook } from './helpers';
 
 describe('Authentication & account security', () => {
   let ctx: TestCtx;
@@ -231,5 +231,81 @@ describe('Authentication & account security', () => {
         process.env.THROTTLE_DISABLED = '1';
       }
     });
+  });
+});
+
+describe('E-mail verification', () => {
+  let ctx: TestCtx;
+  let mails: { to: string; subject: string; text: string }[];
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    await resetDb(ctx.prisma);
+    mails = [];
+    jest.spyOn(ctx.app.get(MailService), 'send').mockImplementation(async (m) => {
+      mails.push(m);
+      return true;
+    });
+  });
+  afterAll(() => closeApp(ctx.app));
+
+  const tokenFrom = (m: { text: string }) => decodeURIComponent(/token=([^\s&]+)/.exec(m.text)![1]);
+  const api = (path: string) => `/api/v1${path}`;
+
+  it('sends a link on signup, verifies once, and rejects replay', async () => {
+    const user = await register(ctx, 'buyer', 'Vera', 'vera@test.com', false);
+    const mail = mails.find((m) => m.to === 'vera@test.com' && /Confirm/.test(m.subject))!;
+    expect(mail).toBeDefined();
+    const token = tokenFrom(mail);
+    expect((await ctx.prisma.user.findUnique({ where: { id: user.id } }))!.emailVerifiedAt).toBeNull();
+
+    await ctx.http().post(api('/auth/verify-email')).send({ token }).expect(200);
+    expect((await ctx.prisma.user.findUnique({ where: { id: user.id } }))!.emailVerifiedAt).not.toBeNull();
+    await ctx.http().post(api('/auth/verify-email')).send({ token }).expect(400);
+    await ctx.http().post(api('/auth/verify-email')).send({ token: 'garbage' }).expect(400);
+    expect(JSON.stringify(await ctx.prisma.emailVerification.findMany())).not.toContain(token); // only the hash is stored
+  });
+
+  it('rejects an expired link', async () => {
+    const user = await register(ctx, 'buyer', 'Exp', 'exp@test.com', false);
+    const token = tokenFrom(mails.filter((m) => m.to === 'exp@test.com').pop()!);
+    await ctx.prisma.emailVerification.updateMany({ where: { userId: user.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    await ctx.http().post(api('/auth/verify-email')).send({ token }).expect(400);
+  });
+
+  it('resend invalidates the older link and issues a working one', async () => {
+    const user = await register(ctx, 'worker', 'Res', 'res@test.com', false);
+    const first = tokenFrom(mails.filter((m) => m.to === 'res@test.com').pop()!);
+    const r = await ctx.http().post(api('/auth/resend-verification')).set(auth(user)).expect(200);
+    expect(r.body.verified).toBe(false);
+    const second = tokenFrom(mails.filter((m) => m.to === 'res@test.com').pop()!);
+    expect(second).not.toBe(first);
+    await ctx.http().post(api('/auth/verify-email')).send({ token: first }).expect(400);
+    await ctx.http().post(api('/auth/verify-email')).send({ token: second }).expect(200);
+    const again = await ctx.http().post(api('/auth/resend-verification')).set(auth(user)).expect(200);
+    expect(again.body.verified).toBe(true);
+    await ctx.http().post(api('/auth/resend-verification')).expect(401);
+  });
+
+  it('blocks paying, bank setup and ID upload until verified, with a stable error code', async () => {
+    const worker = await register(ctx, 'worker', 'Unv', 'unv-w@test.com', false);
+    const up = await ctx.http().post(api('/workers/me/verification')).set(auth(worker)).attach('document', PNG, { filename: 'id.png', contentType: 'image/png' }).expect(403);
+    expect(up.body.code).toBe('EMAIL_NOT_VERIFIED');
+    const bank = await ctx.http().put(api('/workers/me/bank')).set(auth(worker)).send({ bankCode: '058', accountNumber: '0123456789' });
+    expect(bank.status).toBe(403);
+    expect(bank.body.code).toBe('EMAIL_NOT_VERIFIED');
+
+    const buyer = await register(ctx, 'buyer', 'Unv', 'unv-b@test.com', false);
+    const pay = await ctx.http().post(api('/payments/initialize')).set(auth(buyer)).send({ bookingId: '00000000-0000-0000-0000-000000000000' });
+    expect(pay.status).toBe(403);
+    expect(pay.body.code).toBe('EMAIL_NOT_VERIFIED');
+  });
+
+  it('a password reset (proof of mailbox control) also verifies the address', async () => {
+    const user = await register(ctx, 'buyer', 'Rst', 'rst@test.com', false);
+    await ctx.http().post(api('/auth/forgot-password')).send({ emailOrPhone: 'rst@test.com' }).expect(200);
+    const token = tokenFrom(mails.filter((m) => m.to === 'rst@test.com' && /Reset/.test(m.subject)).pop()!);
+    await ctx.http().post(api('/auth/reset-password')).send({ token, newPassword: 'Another0Passw0rd' }).expect(200);
+    expect((await ctx.prisma.user.findUnique({ where: { id: user.id } }))!.emailVerifiedAt).not.toBeNull();
   });
 });

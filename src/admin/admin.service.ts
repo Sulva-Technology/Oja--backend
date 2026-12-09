@@ -152,7 +152,7 @@ export class AdminService {
   async createAdmin(admin: AuthUser, dto: CreateAdminDto) {
     try {
       const user = await this.prisma.user.create({
-        data: { email: dto.email, name: dto.name, password: await bcrypt.hash(dto.password, 12), role: 'admin', adminProfile: { create: { permissionTier: dto.tier } } },
+        data: { email: dto.email, name: dto.name, password: await bcrypt.hash(dto.password, 12), role: 'admin', emailVerifiedAt: new Date(), adminProfile: { create: { permissionTier: dto.tier } } },
         select: { id: true },
       });
       await this.audit.record(admin.userId, 'admin.create', 'user', user.id, { tier: dto.tier });

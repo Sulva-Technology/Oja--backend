@@ -11,6 +11,7 @@ import {
   RegisterDto,
   ResetPasswordDto,
   Verify2FADto,
+  VerifyEmailDto,
 } from './dto/auth.dto';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { CurrentUser } from './current-user.decorator';
@@ -68,6 +69,24 @@ export class AuthController {
   @ApiOperation({ summary: 'Set a new password using an emailed token' })
   resetPassword(@Body() dto: ResetPasswordDto) {
     return this.auth.resetPassword(dto.token, dto.newPassword);
+  }
+
+  @Throttle(perMinute(10))
+  @HttpCode(HttpStatus.OK)
+  @Post('verify-email')
+  @ApiOperation({ summary: 'Confirm an e-mail address using an emailed token' })
+  verifyEmail(@Body() dto: VerifyEmailDto) {
+    return this.auth.verifyEmail(dto.token);
+  }
+
+  @Throttle(perMinute(3))
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @Post('resend-verification')
+  @ApiOperation({ summary: 'Send the e-mail verification link again' })
+  resendVerification(@CurrentUser() user: AuthUser) {
+    return this.auth.resendVerification(user.userId);
   }
 
   @ApiBearerAuth()

@@ -12,6 +12,7 @@ NestJS + Prisma + PostgreSQL backend for the Oja two-sided services marketplace
 | **Escrow** | buyer pays into escrow → funds `held` → buyer confirms (or auto-release after 72 h of silence) → commission deducted → worker paid to their verified bank account. Refunds on cancellation / dispute |
 | **Disputes** | open on any paid booking, freezes the escrow; finance/super admins rule *release* or *refund* |
 | **Jobs board** | buyers post jobs, verified workers apply, accepting an application creates the booking **atomically** |
+| **E-mail verification** | signup sends a 24 h single-use link (`POST /auth/verify-email`, `POST /auth/resend-verification`); paying, setting a bank account and uploading an ID require a verified address (error `code: EMAIL_NOT_VERIFIED`). A completed password reset also verifies |
 | **Workers** | public search (verified only), KYC document upload (stored in Postgres, admin-only access), ratings/reviews |
 | **Chat** | REST + Socket.IO; messages go only to the two participants; block-aware; policy against cold-DMs |
 | **Admin** | tiered permissions (`super_admin`, `finance`, `moderator`, `support_agent`), verification queue, categories & commission rates, disputes, reports, analytics, **audit log of every privileged action** |
@@ -64,6 +65,7 @@ docker compose up --build     # API + Postgres in containers
 ### Go-live checklist
 - [ ] Test-mode run: book → pay (Paystack test card) → deliver → confirm → payout, and a dispute → refund
 - [ ] Webhook delivers (Paystack dashboard → Logs) and `/payments/webhook` returns 200
+- [ ] Sign up with a real address: the "Confirm your email" message arrives and the link verifies the account
 - [ ] Password-reset e-mail arrives from your verified Resend domain
 - [ ] DB backups restore (try a restore)
 - [ ] Alerts on 5xx rate, `/health/ready`, and `failedMoneyMovements > 0` in `GET /admin/overview`

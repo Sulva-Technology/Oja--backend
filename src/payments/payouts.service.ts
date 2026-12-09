@@ -4,6 +4,7 @@ import { IsString, Matches } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { PAYMENT_PROVIDER, PaymentProvider } from './providers/payment-provider';
 import { PaymentsService } from './payments.service';
+import { assertEmailVerified } from '../common/email-verified';
 
 export class SetBankDto {
   @ApiProperty({ example: '0123456789' })
@@ -41,6 +42,7 @@ export class PayoutsService {
 
   /** Verifies the account with the bank, then registers it as a transfer recipient. Only the last 4 digits are ever stored. */
   async setBank(workerId: string, dto: SetBankDto) {
+    await assertEmailVerified(this.prisma, workerId);
     const bank = (await this.listBanks()).find((b) => b.code === dto.bankCode);
     if (!bank) throw new BadRequestException('Unknown bank');
     let accountName: string;

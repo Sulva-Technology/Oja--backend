@@ -36,7 +36,7 @@ async function main() {
       } else {
         if (!/^(?=.*[A-Za-z])(?=.*\d).{12,72}$/.test(password)) throw new Error('ADMIN_PASSWORD must be 12–72 characters with at least one letter and one number');
         await prisma.user.create({
-          data: { email, name: process.env.ADMIN_NAME || 'Oja Admin', password: await bcrypt.hash(password, 12), role: 'admin', adminProfile: { create: { permissionTier: 'super_admin' } } },
+          data: { email, name: process.env.ADMIN_NAME || 'Oja Admin', password: await bcrypt.hash(password, 12), role: 'admin', emailVerifiedAt: new Date(), adminProfile: { create: { permissionTier: 'super_admin' } } },
         });
         console.log(`Created super admin ${email}. Enable 2FA from the admin portal after first sign-in.`);
       }

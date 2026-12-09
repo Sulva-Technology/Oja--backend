@@ -22,6 +22,7 @@ import {
   PAYMENT_PROVIDER,
   PaymentProvider,
 } from './providers/payment-provider';
+import { assertEmailVerified } from '../common/email-verified';
 
 export type ReleaseActor =
   | { kind: 'buyer'; userId: string }
@@ -44,6 +45,7 @@ export class PaymentsService {
   // ─── Charge: buyer pays into escrow ──────────────────────────────────────
 
   async initialize(buyerId: string, bookingId: string) {
+    await assertEmailVerified(this.prisma, buyerId);
     const booking = await this.prisma.booking.findUnique({
       where: { id: bookingId },
       include: { service: true, buyer: { select: { email: true } } },

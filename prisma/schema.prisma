@@ -15,21 +15,21 @@ datasource db {
 }
 
 model User {
-  id                String    @id @default(uuid())
-  email             String    @unique
-  name              String?
-  phone             String?
-  password          String
-  role              String    @default("buyer") // buyer | worker | admin
-  twoFactorSecret   String? // AES-256-GCM encrypted (see src/common/crypto.ts)
-  twoFactorEnabled  Boolean   @default(false)
-  emailVerifiedAt   DateTime?
-  suspendedAt       DateTime? // set by an admin; blocks login
-  suspendedReason   String?
-  deletedAt         DateTime? // self-deactivation / anonymised deletion
-  lastLoginAt       DateTime?
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  id               String    @id @default(uuid())
+  email            String    @unique
+  name             String?
+  phone            String?
+  password         String
+  role             String    @default("buyer") // buyer | worker | admin
+  twoFactorSecret  String? // AES-256-GCM encrypted (see src/common/crypto.ts)
+  twoFactorEnabled Boolean   @default(false)
+  emailVerifiedAt  DateTime?
+  suspendedAt      DateTime? // set by an admin; blocks login
+  suspendedReason  String?
+  deletedAt        DateTime? // self-deactivation / anonymised deletion
+  lastLoginAt      DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
   buyerProfile  BuyerProfile?
   workerProfile WorkerProfile?
@@ -38,21 +38,22 @@ model User {
   bookingsAsBuyer  Booking[] @relation("BuyerBookings")
   bookingsAsWorker Booking[] @relation("WorkerBookings")
 
-  sentMessages      Message[]                @relation("SentMessages")
-  receivedMessages  Message[]                @relation("ReceivedMessages")
-  refreshTokens     RefreshToken[]
-  passwordResets    PasswordReset[]
-  notificationPrefs NotificationPreference[]
-  referralsMade     Referral[]               @relation("Referrer")
-  referralsReceived Referral[]               @relation("ReferredUser")
-  reportsMade       Report[]                 @relation("Reporter")
-  reportsReceived   Report[]                 @relation("ReportedUser")
-  blocksMade        Block[]                  @relation("Blocker")
-  blocksReceived    Block[]                  @relation("Blocked")
-  jobsPosted        Job[]                    @relation("JobBuyer")
-  applications      JobApplication[]         @relation("ApplicationWorker")
-  disputesOpened    Dispute[]                @relation("DisputeOpener")
-  auditLogs         AuditLog[]
+  sentMessages       Message[]                @relation("SentMessages")
+  receivedMessages   Message[]                @relation("ReceivedMessages")
+  refreshTokens      RefreshToken[]
+  passwordResets     PasswordReset[]
+  emailVerifications EmailVerification[]
+  notificationPrefs  NotificationPreference[]
+  referralsMade      Referral[]               @relation("Referrer")
+  referralsReceived  Referral[]               @relation("ReferredUser")
+  reportsMade        Report[]                 @relation("Reporter")
+  reportsReceived    Report[]                 @relation("ReportedUser")
+  blocksMade         Block[]                  @relation("Blocker")
+  blocksReceived     Block[]                  @relation("Blocked")
+  jobsPosted         Job[]                    @relation("JobBuyer")
+  applications       JobApplication[]         @relation("ApplicationWorker")
+  disputesOpened     Dispute[]                @relation("DisputeOpener")
+  auditLogs          AuditLog[]
 
   @@index([role])
   @@index([createdAt])
@@ -65,17 +66,17 @@ model BuyerProfile {
 }
 
 model WorkerProfile {
-  id                 String   @id @default(uuid())
-  userId             String   @unique
-  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  skills             String?
-  bio                String?
-  location           String?
-  pricing            Decimal? @db.Decimal(14, 2) // default hourly / starting rate
-  serviceRadius      Float?
-  verificationStatus String   @default("unsubmitted") // unsubmitted | pending | approved | rejected
-  rejectionReason    String?
-  verifiedAt         DateTime?
+  id                      String    @id @default(uuid())
+  userId                  String    @unique
+  user                    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  skills                  String?
+  bio                     String?
+  location                String?
+  pricing                 Decimal?  @db.Decimal(14, 2) // default hourly / starting rate
+  serviceRadius           Float?
+  verificationStatus      String    @default("unsubmitted") // unsubmitted | pending | approved | rejected
+  rejectionReason         String?
+  verifiedAt              DateTime?
   verificationSubmittedAt DateTime?
 
   // Denormalised counters, maintained transactionally by ReviewsService / PaymentsService.
@@ -116,13 +117,13 @@ model AdminProfile {
 }
 
 model ServiceCategory {
-  id             String    @id @default(uuid())
-  name           String    @unique
+  id             String          @id @default(uuid())
+  name           String          @unique
   description    String?
   icon           String?
-  commissionRate Decimal   @default(0.10) @db.Decimal(5, 4) // 0.10 = 10%
-  active         Boolean   @default(true)
-  createdAt      DateTime  @default(now())
+  commissionRate Decimal         @default(0.10) @db.Decimal(5, 4) // 0.10 = 10%
+  active         Boolean         @default(true)
+  createdAt      DateTime        @default(now())
   bookings       Booking[]
   jobs           Job[]
   workers        WorkerProfile[] @relation("WorkerServices")
@@ -164,18 +165,18 @@ model Booking {
 }
 
 model Transaction {
-  id           String   @id @default(uuid())
-  bookingId    String
-  type         String // charge | payout | refund
-  amount       Decimal  @db.Decimal(14, 2)
-  commission   Decimal  @default(0) @db.Decimal(14, 2)
-  status       String   @default("pending") // pending | success | failed
-  payoutStatus String   @default("pending") // pending | processing | paid | failed | awaiting_bank | refunded | n/a
-  reference    String   @unique // our reference, also sent to the gateway
-  gatewayRef   String? // gateway-side id (e.g. Paystack transfer code)
+  id            String   @id @default(uuid())
+  bookingId     String
+  type          String // charge | payout | refund
+  amount        Decimal  @db.Decimal(14, 2)
+  commission    Decimal  @default(0) @db.Decimal(14, 2)
+  status        String   @default("pending") // pending | success | failed
+  payoutStatus  String   @default("pending") // pending | processing | paid | failed | awaiting_bank | refunded | n/a
+  reference     String   @unique // our reference, also sent to the gateway
+  gatewayRef    String? // gateway-side id (e.g. Paystack transfer code)
   failureReason String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
   booking Booking @relation(fields: [bookingId], references: [id])
 
@@ -255,13 +256,13 @@ model JobApplication {
 }
 
 model Message {
-  id             String   @id @default(uuid())
+  id             String    @id @default(uuid())
   senderId       String
   receiverId     String
   conversationId String // deterministic: sorted "<userA>:<userB>"
   content        String
   readAt         DateTime?
-  timestamp      DateTime @default(now())
+  timestamp      DateTime  @default(now())
 
   sender   User @relation("SentMessages", fields: [senderId], references: [id])
   receiver User @relation("ReceivedMessages", fields: [receiverId], references: [id])
@@ -271,20 +272,32 @@ model Message {
 }
 
 model RefreshToken {
-  id         String    @id @default(uuid())
-  tokenHash  String    @unique // sha256 of the opaque token; the raw token is never stored
-  userId     String
-  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  expiresAt  DateTime
-  revokedAt  DateTime? // logout / password change / admin action
-  rotatedAt  DateTime? // replaced by a successor; replaying it signals theft
-  userAgent  String?
-  createdAt  DateTime  @default(now())
+  id        String    @id @default(uuid())
+  tokenHash String    @unique // sha256 of the opaque token; the raw token is never stored
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  revokedAt DateTime? // logout / password change / admin action
+  rotatedAt DateTime? // replaced by a successor; replaying it signals theft
+  userAgent String?
+  createdAt DateTime  @default(now())
 
   @@index([userId])
 }
 
 model PasswordReset {
+  id        String    @id @default(uuid())
+  tokenHash String    @unique
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model EmailVerification {
   id        String    @id @default(uuid())
   tokenHash String    @unique
   userId    String
@@ -366,10 +379,10 @@ model PaymentIdempotency {
 
 // Gateway webhooks are at-least-once; this makes handling exactly-once.
 model WebhookEvent {
-  id          String   @id @default(uuid())
-  provider    String
-  eventKey    String   @unique // e.g. "paystack:charge.success:<reference>"
-  receivedAt  DateTime @default(now())
+  id         String   @id @default(uuid())
+  provider   String
+  eventKey   String   @unique // e.g. "paystack:charge.success:<reference>"
+  receivedAt DateTime @default(now())
 }
 
 // Append-only record of every privileged admin action.

@@ -52,8 +52,10 @@ export interface Session {
 
 export const auth = (s: { token: string }) => ({ Authorization: `Bearer ${s.token}` });
 
-export async function register(ctx: TestCtx, role: 'buyer' | 'worker', name: string = role, email = `${role}-${randomUUID().slice(0, 8)}@test.com`): Promise<Session> {
+export async function register(ctx: TestCtx, role: 'buyer' | 'worker', name: string = role, email = `${role}-${randomUUID().slice(0, 8)}@test.com`, verified = true): Promise<Session> {
   const res = await ctx.http().post('/api/v1/auth/register').send({ email, password: PASSWORD, role, name }).expect(201);
+  // Most tests are not about e-mail verification; flag it directly. Pass verified=false to exercise the real flow.
+  if (verified) await ctx.prisma.user.update({ where: { id: res.body.user.id }, data: { emailVerifiedAt: new Date() } });
   return { id: res.body.user.id, email, token: res.body.accessToken, refreshToken: res.body.refreshToken };
 }
 
@@ -63,7 +65,7 @@ export async function login(ctx: TestCtx, email: string, password = PASSWORD, co
 
 export async function makeAdmin(ctx: TestCtx, tier: 'super_admin' | 'finance' | 'moderator' | 'support_agent' = 'super_admin'): Promise<Session> {
   const email = `admin-${tier}-${randomUUID().slice(0, 8)}@test.com`;
-  await ctx.prisma.user.create({ data: { email, name: `Admin ${tier}`, password: await bcrypt.hash(PASSWORD, 4), role: 'admin', adminProfile: { create: { permissionTier: tier } } } });
+  await ctx.prisma.user.create({ data: { email, name: `Admin ${tier}`, password: await bcrypt.hash(PASSWORD, 4), role: 'admin', emailVerifiedAt: new Date(), adminProfile: { create: { permissionTier: tier } } } });
   const res = await login(ctx, email).then((r) => r);
   return { id: res.body.user.id, email, token: res.body.accessToken, refreshToken: res.body.refreshToken };
 }

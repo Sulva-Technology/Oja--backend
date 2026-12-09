@@ -6,6 +6,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { PaginationDto } from '../common/pagination.dto';
 import { pageParams } from '../common/selects';
+import { assertEmailVerified } from '../common/email-verified';
 
 export class ListWorkersDto extends PaginationDto {
   @ApiPropertyOptional({ description: 'Matches name, skills or bio' })
@@ -113,6 +114,7 @@ export class WorkersService {
 
   /** Worker uploads an ID / business document; an admin then approves or rejects it. */
   async submitVerification(userId: string, file: { buffer: Buffer; size: number } | undefined) {
+    await assertEmailVerified(this.prisma, userId);
     if (!file || !file.buffer?.length) throw new BadRequestException('Attach a document in the "document" field');
     if (file.size > MAX_DOCUMENT_BYTES) throw new BadRequestException('Document must be 3 MB or smaller');
     const mimeType = sniffMime(file.buffer);

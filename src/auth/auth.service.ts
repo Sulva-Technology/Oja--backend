@@ -81,6 +81,7 @@ export class AuthService {
       }
       throw e;
     }
+    await this.sendVerificationEmail(user.id);
     return this.issueTokens(user, meta);
   }
 
@@ -173,6 +174,53 @@ export class AuthService {
     return { message: 'Logged out of all sessions' };
   }
 
+  // ─── E-mail verification ─────────────────────────────────────────────────
+
+  /** Issues a fresh single-use link (older ones stop working) and e-mails it. Never throws: mail failure must not break signup. */
+  async sendVerificationEmail(userId: string): Promise<void> {
+    try {
+      const user = await this.prisma.user.findUnique({ where: { id: userId } });
+      if (!user || user.emailVerifiedAt || user.deletedAt) return;
+      const token = randomToken(32);
+      await this.prisma.$transaction([
+        this.prisma.emailVerification.updateMany({ where: { userId, usedAt: null }, data: { usedAt: new Date() } }),
+        this.prisma.emailVerification.create({
+          data: { userId, tokenHash: sha256(token), expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000) },
+        }),
+      ]);
+      const base = this.config.urls[user.role === 'worker' ? 'worker' : user.role === 'admin' ? 'admin' : 'buyer'];
+      const url = `${base}/verify-email?token=${encodeURIComponent(token)}`;
+      await this.mail.send({
+        to: user.email,
+        subject: 'Confirm your Oja email address',
+        text: `Welcome to Oja.\n\nConfirm your email address here (valid for 24 hours): ${url}\n\nIf you didn't create an Oja account, you can ignore this email.`,
+        html: renderEmail('Confirm your email', ['Welcome to Oja. Please confirm your email address so you can pay, get paid and receive important updates. This link is valid for 24 hours.', "If you didn't create an Oja account, you can safely ignore this email."], { label: 'Confirm email', url }),
+      });
+    } catch (e) {
+      this.logger.error(`Could not send verification email: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  async resendVerification(userId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { emailVerifiedAt: true } });
+    if (user?.emailVerifiedAt) return { message: 'Your email is already verified.', verified: true };
+    await this.sendVerificationEmail(userId);
+    return { message: 'Verification email sent. Check your inbox.', verified: false };
+  }
+
+  async verifyEmail(token: string) {
+    const record = await this.prisma.emailVerification.findUnique({ where: { tokenHash: sha256(token) } });
+    if (!record || record.usedAt || record.expiresAt < new Date()) {
+      throw new BadRequestException('This verification link is invalid or has expired. Request a new one.');
+    }
+    await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.emailVerification.updateMany({ where: { id: record.id, usedAt: null }, data: { usedAt: new Date() } });
+      if (claimed.count !== 1) throw new BadRequestException('This verification link is invalid or has expired. Request a new one.');
+      await tx.user.update({ where: { id: record.userId }, data: { emailVerifiedAt: new Date() } });
+    });
+    return { message: 'Email verified', verified: true };
+  }
+
   // ─── Password management ─────────────────────────────────────────────────
 
   async forgotPassword(email: string) {
@@ -209,7 +257,9 @@ export class AuthService {
     await this.prisma.$transaction(async (tx) => {
       const claimed = await tx.passwordReset.updateMany({ where: { id: record.id, usedAt: null }, data: { usedAt: new Date() } });
       if (claimed.count !== 1) throw new BadRequestException('Invalid or expired reset token');
-      await tx.user.update({ where: { id: record.userId }, data: { password } });
+      const owner = await tx.user.findUnique({ where: { id: record.userId }, select: { emailVerifiedAt: true } });
+      // Following an emailed link proves the user controls the mailbox.
+      await tx.user.update({ where: { id: record.userId }, data: { password, ...(owner?.emailVerifiedAt ? {} : { emailVerifiedAt: new Date() }) } });
       await tx.refreshToken.updateMany({ where: { userId: record.userId, revokedAt: null }, data: { revokedAt: new Date() } });
     });
     return { message: 'Password successfully reset' };
