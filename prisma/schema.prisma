@@ -297,6 +297,15 @@ model PasswordReset {
   @@index([userId])
 }
 
+/// Fixed-window counters for the rate limiter, shared by every API instance (see PrismaThrottlerStorage).
+model RateLimit {
+  key     String   @id
+  hits    Int
+  resetAt DateTime
+
+  @@index([resetAt])
+}
+
 model EmailVerification {
   id        String    @id @default(uuid())
   tokenHash String    @unique

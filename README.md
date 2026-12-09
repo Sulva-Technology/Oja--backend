@@ -7,7 +7,7 @@ NestJS + Prisma + PostgreSQL backend for the Oja two-sided services marketplace
 
 | Area | Highlights |
 |---|---|
-| **Auth** | bcrypt(12), 15-min JWT + rotating refresh tokens (stored hashed, theft detection), single-use e-mailed password reset, TOTP 2FA (secrets AES-256-GCM encrypted, enforced at login), per-account+IP rate limits, instant lock-out of suspended users |
+| **Auth** | bcrypt(12), 15-min JWT + rotating refresh tokens (stored hashed, theft detection), single-use e-mailed password reset, TOTP 2FA (secrets AES-256-GCM encrypted, enforced at login), per-account+IP rate limits (shared across replicas via Postgres), instant lock-out of suspended users |
 | **Bookings** | server-enforced state machine (`pending → accepted → delivered → completed`, plus `cancelled` / `disputed`); every transition is a guarded atomic update |
 | **Escrow** | buyer pays into escrow → funds `held` → buyer confirms (or auto-release after 72 h of silence) → commission deducted → worker paid to their verified bank account. Refunds on cancellation / dispute |
 | **Disputes** | open on any paid booking, freezes the escrow; finance/super admins rule *release* or *refund* |
@@ -92,4 +92,4 @@ Errors are `{ statusCode, message, requestId }`; quote the `requestId` to find t
 * KYC is manual review of an uploaded document (no third-party ID verification yet — plug a provider into `AdminService.reviewVerification`).
 * E-mail only (Resend). SMS/push channels exist in preferences but are not wired.
 * Chat is text-only; no attachments.
-* Rate-limit counters are in-process memory; with several replicas each enforces its own budget. Add a Redis store for `ThrottlerModule` if you scale out.
+* Rate-limit counters live in Postgres (`RateLimit` table, one atomic upsert per request), so every replica shares one budget and restarts don't reset it. If you ever outgrow this (thousands of req/s), swap `PrismaThrottlerStorage` for a Redis store: same `ThrottlerStorage` interface.

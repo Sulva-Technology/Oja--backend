@@ -19,6 +19,8 @@ import { ReferralsModule } from './referrals/referrals.module';
 import { AdminModule } from './admin/admin.module';
 import { HealthModule } from './health/health.module';
 import { MaintenanceService } from './common/maintenance.service';
+import { PrismaService } from './prisma/prisma.service';
+import { PrismaThrottlerStorage } from './common/prisma-throttler.storage';
 import { AppThrottlerGuard } from './auth/auth-throttler.guard';
 import { DecimalInterceptor } from './common/decimal.interceptor';
 
@@ -27,8 +29,16 @@ import { DecimalInterceptor } from './common/decimal.interceptor';
     ConfigModule,
     ScheduleModule.forRoot(),
     // Baseline: 120 requests/min per client. Sensitive routes override with tighter limits.
-    ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 120 }]),
+    // Counters live in Postgres so limits hold across restarts and across several API instances.
     PrismaModule,
+    ThrottlerModule.forRootAsync({
+      imports: [PrismaModule],
+      inject: [PrismaService],
+      useFactory: (prisma: PrismaService) => ({
+        throttlers: [{ name: 'default', ttl: 60_000, limit: 120 }],
+        storage: new PrismaThrottlerStorage(prisma),
+      }),
+    }),
     MailModule,
     NotificationsModule,
     AuditModule,

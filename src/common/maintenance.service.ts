@@ -13,6 +13,7 @@ export class MaintenanceService {
     const now = new Date();
     const weekAgo = new Date(now.getTime() - 7 * 86_400_000);
     try {
+      await this.prisma.rateLimit.deleteMany({ where: { resetAt: { lt: now } } });
       const [tokens, resets, idem] = await Promise.all([
         this.prisma.refreshToken.deleteMany({ where: { OR: [{ expiresAt: { lt: now } }, { revokedAt: { lt: weekAgo } }] } }),
         this.prisma.passwordReset.deleteMany({ where: { OR: [{ expiresAt: { lt: weekAgo } }, { usedAt: { lt: weekAgo } }] } }),
