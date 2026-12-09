@@ -197,6 +197,7 @@ describe('Authentication & account security', () => {
       const text = JSON.stringify(exp.body);
       expect(text).not.toMatch(/password|twoFactorSecret|tokenHash|\$2[aby]\$/i);
       expect(exp.body.email).toBe(s.email);
+      expect(exp.body).toEqual(expect.objectContaining({ notificationPrefs: expect.any(Array), bookingsAsBuyer: expect.any(Array), disputesOpened: expect.any(Array), referralsMade: expect.any(Array) }));
     });
 
     it('account deletion is blocked by active bookings, then anonymises personal data', async () => {
