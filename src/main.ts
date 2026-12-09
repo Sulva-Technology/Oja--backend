@@ -1,49 +1,25 @@
+import { ConsoleLogger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
-import { ValidationPipe } from '@nestjs/common';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { configureApp } from './app.setup';
+import { loadConfig } from './config/config';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
-
-  // Enable CORS for all frontends across the Oja ecosystem
-  app.enableCors({
-    origin: (origin, callback) => {
-      if (!origin) return callback(null, true);
-      const isLocal = /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin);
-      const isVercel = /\.vercel\.app$/.test(origin);
-      if (isLocal || isVercel) {
-        return callback(null, true);
-      }
-      return callback(null, true);
-    },
-    credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'idempotency-key'],
+  const config = loadConfig(); // throws with a readable list of problems on a bad production config
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    rawBody: true, // payment webhooks are verified against the exact bytes received
+    logger: new ConsoleLogger({ json: config.isProduction, colors: !config.isProduction, logLevels: config.isProduction ? ['log', 'warn', 'error'] : ['log', 'warn', 'error', 'debug'] }),
   });
+  configureApp(app, config);
+  await app.listen(config.port, '0.0.0.0');
 
-  app.setGlobalPrefix('api/v1');
-
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-    }),
-  );
-
-  const config = new DocumentBuilder()
-    .setTitle('Oja Marketplace API')
-    .setDescription('The Oja backend API for Buyer, Worker, and Admin portals.')
-    .setVersion('1.0')
-    .addBearerAuth()
-    .build();
-
-  const document = SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('api/docs', app, document); // Setup swagger at /api/docs
-
-  const port = process.env.PORT || 3001;
-  await app.listen(port);
-  console.log(`NestJS Application is running on port ${port}`);
+  const log = new ConsoleLogger('Bootstrap');
+  log.log(`Oja API listening on :${config.port} (${config.nodeEnv}, payments=${config.payment.provider}, mail=${config.mail.provider})`);
+  if (config.isProduction && config.payment.paystackSecretKey.startsWith('sk_test_')) log.warn('Paystack TEST key in use — no real money will move.');
 }
-bootstrap();
+
+bootstrap().catch((e) => {
+  console.error(e instanceof Error ? e.message : e);
+  process.exit(1);
+});

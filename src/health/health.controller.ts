@@ -1,26 +1,27 @@
 import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { SkipThrottle } from '@nestjs/throttler';
 import { PrismaService } from '../prisma/prisma.service';
-import { ApiTags, ApiOperation } from '@nestjs/swagger';
 
-@ApiTags('Operational - Health')
+@ApiTags('Operational')
+@SkipThrottle()
 @Controller('health')
 export class HealthController {
-  constructor(private prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Liveness check' })
-  check() {
-    return { status: 'ok', message: 'Service is alive' };
+  @ApiOperation({ summary: 'Liveness: the process is up' })
+  live() {
+    return { status: 'ok', uptime: Math.round(process.uptime()) };
   }
 
   @Get('ready')
-  @ApiOperation({ summary: 'Readiness check' })
+  @ApiOperation({ summary: 'Readiness: the database is reachable' })
   async ready() {
     try {
       await this.prisma.$queryRaw`SELECT 1`;
-      // If we had Redis, we'd check it here
-      return { status: 'ok', message: 'Service is ready and connected' };
-    } catch (_e) {
+      return { status: 'ok' };
+    } catch {
       throw new ServiceUnavailableException('Database not reachable');
     }
   }

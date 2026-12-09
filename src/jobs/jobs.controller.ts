@@ -1,58 +1,68 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JobsService } from './jobs.service';
+import { ApplyDto, CreateJobDto, ListJobsDto, UpdateApplicationDto } from './dto/jobs.dto';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { RolesGuard } from '../auth/roles.guard';
+import { Roles } from '../auth/roles.decorator';
+import { CurrentUser } from '../auth/current-user.decorator';
+import { AuthUser } from '../auth/auth.types';
 
+@ApiTags('Jobs')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('jobs')
 export class JobsController {
-  constructor(private readonly jobsService: JobsService) {}
+  constructor(private readonly jobs: JobsService) {}
 
   @Post()
-  create(
-    @Body()
-    body: {
-      buyerId?: string;
-      buyerName?: string;
-      title: string;
-      category: string;
-      location: string;
-      budget?: number;
-      scheduledDate?: string;
-      description?: string;
-    },
-  ) {
-    return this.jobsService.create(body);
+  @Roles('buyer')
+  @ApiOperation({ summary: 'Post a job for workers to apply to (buyer)' })
+  create(@CurrentUser() user: AuthUser, @Body() dto: CreateJobDto) {
+    return this.jobs.create(user.userId, dto);
   }
 
   @Get()
-  findAllOpen() {
-    return this.jobsService.findAllOpen();
+  @Roles('worker')
+  @ApiOperation({ summary: 'Browse open jobs (worker)' })
+  listOpen(@CurrentUser() user: AuthUser, @Query() q: ListJobsDto) {
+    return this.jobs.listOpen(user.userId, q);
   }
 
   @Get('my')
-  findByBuyer(@Query('buyerId') buyerId?: string) {
-    return this.jobsService.findByBuyer(buyerId);
+  @Roles('buyer')
+  @ApiOperation({ summary: 'My posted jobs with applicants (buyer)' })
+  listMine(@CurrentUser() user: AuthUser) {
+    return this.jobs.listMine(user.userId);
+  }
+
+  @Get('applications/mine')
+  @Roles('worker')
+  myApplications(@CurrentUser() user: AuthUser) {
+    return this.jobs.myApplications(user.userId);
   }
 
   @Post(':id/apply')
-  apply(
-    @Param('id') id: string,
-    @Body()
-    body: {
-      workerId?: string;
-      workerName: string;
-      workerEmail?: string;
-      message: string;
-      proposedBudget?: number;
-    },
-  ) {
-    return this.jobsService.apply(id, body);
+  @Roles('worker')
+  apply(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser, @Body() dto: ApplyDto) {
+    return this.jobs.apply(id, user.userId, dto);
   }
 
   @Patch(':id/applications/:appId')
-  updateApplicationStatus(
-    @Param('id') id: string,
-    @Param('appId') appId: string,
-    @Body() body: { status: 'accepted' | 'rejected' },
+  @Roles('buyer')
+  @ApiOperation({ summary: 'Accept (creates the booking) or reject an application' })
+  updateApplication(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('appId', ParseUUIDPipe) appId: string,
+    @CurrentUser() user: AuthUser,
+    @Body() dto: UpdateApplicationDto,
   ) {
-    return this.jobsService.updateApplicationStatus(id, appId, body.status);
+    return this.jobs.updateApplication(id, appId, user.userId, dto.status);
+  }
+
+  @Patch(':id/close')
+  @Roles('buyer')
+  close(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    return this.jobs.close(id, user.userId);
   }
 }

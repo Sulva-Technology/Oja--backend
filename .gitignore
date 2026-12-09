@@ -1,7 +1,10 @@
-node_modules/
+!.env.example
+*.log
+.DS_Store
+.env*
 .next/
 coverage/
-.DS_Store
-*.log
-.env*
-!.env.example
+dist/
+jobs-data.json
+node_modules/
+tsconfig.tsbuildinfo

@@ -1,44 +1,43 @@
 import { Injectable } from '@nestjs/common';
+import { randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
-import { v4 as uuidv4 } from 'uuid';
 
 @Injectable()
 export class ReferralsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   async generateCode(userId: string) {
-    const existing = await this.prisma.referral.findFirst({
-      where: { referrerId: userId, referredUserId: null }
-    });
-
-    if (existing) {
-      return existing;
-    }
-
-    const code = uuidv4().substring(0, 8).toUpperCase();
-    return this.prisma.referral.create({
-      data: {
-        referrerId: userId,
-        code,
+    const existing = await this.prisma.referral.findFirst({ where: { referrerId: userId, referredUserId: null }, select: { code: true } });
+    if (existing) return existing;
+    // 8 chars of base32-ish entropy; retry on the (unlikely) unique collision.
+    for (let i = 0; i < 5; i++) {
+      const code = randomBytes(5).toString('hex').slice(0, 8).toUpperCase();
+      try {
+        return await this.prisma.referral.create({ data: { referrerId: userId, code }, select: { code: true } });
+      } catch (e: any) {
+        if (e.code !== 'P2002') throw e;
       }
-    });
+    }
+    throw new Error('Could not allocate a referral code');
   }
 
   async getMyReferrals(userId: string) {
-    const referrals = await this.prisma.referral.findMany({
-      where: { referrerId: userId, referredUserId: { not: null } },
-      include: { referredUser: { select: { id: true, email: true, createdAt: true } } }
-    });
-
-    const invited = referrals.length;
-    const converted = referrals.filter(r => r.status === 'completed').length;
-    const rewardsEarned = referrals.filter(r => r.rewardStatus === 'paid').length;
-
+    const [open, referrals] = await Promise.all([
+      this.generateCode(userId),
+      this.prisma.referral.findMany({
+        where: { referrerId: userId, referredUserId: { not: null } },
+        orderBy: { createdAt: 'desc' },
+        select: { code: true, status: true, rewardStatus: true, createdAt: true, referredUser: { select: { id: true, name: true, createdAt: true } } },
+      }),
+    ]);
     return {
-      invited,
-      converted,
-      rewardsEarned,
-      referrals
+      code: open.code,
+      invited: referrals.length,
+      referredCount: referrals.length,
+      converted: referrals.filter((r) => r.status === 'completed').length,
+      rewardsEarned: referrals.filter((r) => r.rewardStatus === 'paid').length,
+      rewardStatus: referrals.some((r) => r.rewardStatus === 'paid') ? 'paid' : 'pending',
+      referrals,
     };
   }
 }

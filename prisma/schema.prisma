@@ -1,25 +1,33 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
+// Oja Marketplace — production schema (PostgreSQL)
+//
+// Money is stored as Decimal(14,2) in Naira. Never use floats for money.
+// Status columns are plain strings validated by the service layer's state
+// machines (see src/bookings/booking-state.ts) so that adding a state never
+// needs a destructive migration.
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlite"
-  url      = "file:./dev.db"
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
 }
 
 model User {
   id                String    @id @default(uuid())
   email             String    @unique
+  name              String?
+  phone             String?
   password          String
-  role              String    @default("buyer") // buyer, worker, admin
-  twoFactorSecret   String?
+  role              String    @default("buyer") // buyer | worker | admin
+  twoFactorSecret   String? // AES-256-GCM encrypted (see src/common/crypto.ts)
   twoFactorEnabled  Boolean   @default(false)
-  resetToken        String?
-  resetTokenExpires DateTime?
-  deletedAt         DateTime?
+  emailVerifiedAt   DateTime?
+  suspendedAt       DateTime? // set by an admin; blocks login
+  suspendedReason   String?
+  deletedAt         DateTime? // self-deactivation / anonymised deletion
+  lastLoginAt       DateTime?
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
@@ -33,6 +41,7 @@ model User {
   sentMessages      Message[]                @relation("SentMessages")
   receivedMessages  Message[]                @relation("ReceivedMessages")
   refreshTokens     RefreshToken[]
+  passwordResets    PasswordReset[]
   notificationPrefs NotificationPreference[]
   referralsMade     Referral[]               @relation("Referrer")
   referralsReceived Referral[]               @relation("ReferredUser")
@@ -40,37 +49,83 @@ model User {
   reportsReceived   Report[]                 @relation("ReportedUser")
   blocksMade        Block[]                  @relation("Blocker")
   blocksReceived    Block[]                  @relation("Blocked")
+  jobsPosted        Job[]                    @relation("JobBuyer")
+  applications      JobApplication[]         @relation("ApplicationWorker")
+  disputesOpened    Dispute[]                @relation("DisputeOpener")
+  auditLogs         AuditLog[]
+
+  @@index([role])
+  @@index([createdAt])
 }
 
 model BuyerProfile {
   id     String @id @default(uuid())
   userId String @unique
-  user   User   @relation(fields: [userId], references: [id])
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model WorkerProfile {
-  id                 String  @id @default(uuid())
-  userId             String  @unique
-  user               User    @relation(fields: [userId], references: [id])
+  id                 String   @id @default(uuid())
+  userId             String   @unique
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   skills             String?
   bio                String?
-  pricing            Float?
+  location           String?
+  pricing            Decimal? @db.Decimal(14, 2) // default hourly / starting rate
   serviceRadius      Float?
-  verificationStatus String  @default("pending") // pending, approved, rejected
+  verificationStatus String   @default("unsubmitted") // unsubmitted | pending | approved | rejected
+  rejectionReason    String?
+  verifiedAt         DateTime?
+  verificationSubmittedAt DateTime?
+
+  // Denormalised counters, maintained transactionally by ReviewsService / PaymentsService.
+  ratingAvg     Float @default(0)
+  ratingCount   Int   @default(0)
+  completedJobs Int   @default(0)
+
+  // Payout destination (Paystack transfer recipient)
+  bankCode              String?
+  bankName              String?
+  accountNumberLast4    String?
+  accountName           String?
+  paystackRecipientCode String?
+
+  document   WorkerDocument?
+  categories ServiceCategory[] @relation("WorkerServices")
+
+  @@index([verificationStatus, ratingAvg])
+}
+
+// KYC document kept inside Postgres so the platform has no external storage
+// dependency. Served only to admins through an authenticated endpoint.
+model WorkerDocument {
+  id              String        @id @default(uuid())
+  workerProfileId String        @unique
+  workerProfile   WorkerProfile @relation(fields: [workerProfileId], references: [id], onDelete: Cascade)
+  mimeType        String
+  sizeBytes       Int
+  data            Bytes
+  createdAt       DateTime      @default(now())
 }
 
 model AdminProfile {
   id             String @id @default(uuid())
   userId         String @unique
-  user           User   @relation(fields: [userId], references: [id])
-  permissionTier String @default("moderator") // super_admin, support_agent, finance, moderator
+  user           User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permissionTier String @default("moderator") // super_admin | support_agent | finance | moderator
 }
 
 model ServiceCategory {
   id             String    @id @default(uuid())
-  name           String
-  commissionRate Float     @default(0.10) // 10%
+  name           String    @unique
+  description    String?
+  icon           String?
+  commissionRate Decimal   @default(0.10) @db.Decimal(5, 4) // 0.10 = 10%
+  active         Boolean   @default(true)
+  createdAt      DateTime  @default(now())
   bookings       Booking[]
+  jobs           Job[]
+  workers        WorkerProfile[] @relation("WorkerServices")
 }
 
 model Booking {
@@ -78,10 +133,18 @@ model Booking {
   buyerId       String
   workerId      String
   serviceId     String
-  status        String    @default("pending") // pending, accepted, completed, disputed
+  jobId         String?   @unique
+  status        String    @default("pending") // pending | accepted | delivered | completed | cancelled | disputed
+  escrowStatus  String    @default("unpaid") // unpaid | held | released | refunded
   scheduledDate DateTime
-  price         Float
-  escrowStatus  String    @default("held") // held, released, refunded
+  price         Decimal   @db.Decimal(14, 2)
+  commission    Decimal   @default(0) @db.Decimal(14, 2)
+  notes         String?
+  address       String?
+  cancelReason  String?
+  paidAt        DateTime?
+  deliveredAt   DateTime?
+  completedAt   DateTime?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
   deletedAt     DateTime?
@@ -89,33 +152,54 @@ model Booking {
   buyer        User            @relation("BuyerBookings", fields: [buyerId], references: [id])
   worker       User            @relation("WorkerBookings", fields: [workerId], references: [id])
   service      ServiceCategory @relation(fields: [serviceId], references: [id])
+  job          Job?            @relation(fields: [jobId], references: [id])
   transactions Transaction[]
   reviews      Review[]
-}
+  disputes     Dispute[]
 
-model Message {
-  id             String   @id @default(uuid())
-  senderId       String
-  receiverId     String
-  conversationId String
-  content        String
-  timestamp      DateTime @default(now())
-
-  sender   User @relation("SentMessages", fields: [senderId], references: [id])
-  receiver User @relation("ReceivedMessages", fields: [receiverId], references: [id])
+  @@index([buyerId, status])
+  @@index([workerId, status])
+  @@index([status, deliveredAt])
+  @@index([escrowStatus])
 }
 
 model Transaction {
   id           String   @id @default(uuid())
   bookingId    String
-  amount       Float
-  commission   Float
-  payoutStatus String   @default("pending") // pending, paid, refunded
-  gatewayRef   String?
+  type         String // charge | payout | refund
+  amount       Decimal  @db.Decimal(14, 2)
+  commission   Decimal  @default(0) @db.Decimal(14, 2)
+  status       String   @default("pending") // pending | success | failed
+  payoutStatus String   @default("pending") // pending | processing | paid | failed | awaiting_bank | refunded | n/a
+  reference    String   @unique // our reference, also sent to the gateway
+  gatewayRef   String? // gateway-side id (e.g. Paystack transfer code)
+  failureReason String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
   booking Booking @relation(fields: [bookingId], references: [id])
+
+  @@index([bookingId])
+  @@index([type, status])
+}
+
+model Dispute {
+  id             String    @id @default(uuid())
+  bookingId      String
+  openedById     String
+  reason         String
+  status         String    @default("open") // open | resolved
+  resolution     String? // release | refund
+  resolutionNote String?
+  resolvedById   String?
+  createdAt      DateTime  @default(now())
+  resolvedAt     DateTime?
+
+  booking  Booking @relation(fields: [bookingId], references: [id])
+  openedBy User    @relation("DisputeOpener", fields: [openedById], references: [id])
+
+  @@index([status])
+  @@index([bookingId])
 }
 
 model Review {
@@ -123,29 +207,102 @@ model Review {
   bookingId    String
   rating       Int
   comment      String?
-  reviewerRole String // buyer, worker
+  reviewerRole String // buyer | worker
   createdAt    DateTime  @default(now())
   deletedAt    DateTime?
 
   booking Booking @relation(fields: [bookingId], references: [id])
+
+  @@unique([bookingId, reviewerRole])
+}
+
+model Job {
+  id            String    @id @default(uuid())
+  buyerId       String
+  categoryId    String
+  title         String
+  location      String
+  budget        Decimal?  @db.Decimal(14, 2)
+  scheduledDate DateTime?
+  description   String?
+  status        String    @default("open") // open | assigned | closed
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  buyer        User             @relation("JobBuyer", fields: [buyerId], references: [id])
+  category     ServiceCategory  @relation(fields: [categoryId], references: [id])
+  applications JobApplication[]
+  booking      Booking?
+
+  @@index([status, createdAt])
+  @@index([buyerId])
+}
+
+model JobApplication {
+  id             String   @id @default(uuid())
+  jobId          String
+  workerId       String
+  message        String
+  proposedBudget Decimal? @db.Decimal(14, 2)
+  status         String   @default("pending") // pending | accepted | rejected
+  createdAt      DateTime @default(now())
+
+  job    Job  @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  worker User @relation("ApplicationWorker", fields: [workerId], references: [id])
+
+  @@unique([jobId, workerId])
+  @@index([workerId])
+}
+
+model Message {
+  id             String   @id @default(uuid())
+  senderId       String
+  receiverId     String
+  conversationId String // deterministic: sorted "<userA>:<userB>"
+  content        String
+  readAt         DateTime?
+  timestamp      DateTime @default(now())
+
+  sender   User @relation("SentMessages", fields: [senderId], references: [id])
+  receiver User @relation("ReceivedMessages", fields: [receiverId], references: [id])
+
+  @@index([conversationId, timestamp])
+  @@index([receiverId, readAt])
 }
 
 model RefreshToken {
-  id        String   @id @default(uuid())
-  token     String   @unique
+  id         String    @id @default(uuid())
+  tokenHash  String    @unique // sha256 of the opaque token; the raw token is never stored
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt  DateTime
+  revokedAt  DateTime? // logout / password change / admin action
+  rotatedAt  DateTime? // replaced by a successor; replaying it signals theft
+  userAgent  String?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model PasswordReset {
+  id        String    @id @default(uuid())
+  tokenHash String    @unique
   userId    String
-  user      User     @relation(fields: [userId], references: [id])
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   expiresAt DateTime
-  createdAt DateTime @default(now())
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
 }
 
 model NotificationPreference {
   id        String  @id @default(uuid())
   userId    String
-  channel   String // push, email, sms
-  eventType String // e.g., booking_created, message_received
+  channel   String // push | email | sms
+  eventType String // e.g. booking_created, message_received
   enabled   Boolean @default(true)
-  user      User    @relation(fields: [userId], references: [id])
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, channel, eventType])
 }
@@ -155,12 +312,14 @@ model Referral {
   referrerId     String
   code           String   @unique
   referredUserId String?  @unique
-  status         String   @default("pending") // pending, completed
-  rewardStatus   String   @default("pending") // pending, paid
+  status         String   @default("pending") // pending | completed
+  rewardStatus   String   @default("pending") // pending | paid
   createdAt      DateTime @default(now())
 
   referrer     User  @relation("Referrer", fields: [referrerId], references: [id])
   referredUser User? @relation("ReferredUser", fields: [referredUserId], references: [id])
+
+  @@index([referrerId])
 }
 
 model Report {
@@ -168,13 +327,15 @@ model Report {
   reporterId     String
   reportedUserId String
   reason         String
-  context        String // profile, chat, review
-  status         String   @default("pending") // pending, reviewed, dismissed
+  context        String // profile | chat | review
+  status         String   @default("pending") // pending | reviewed | dismissed
   reviewedBy     String?
   createdAt      DateTime @default(now())
 
   reporter     User @relation("Reporter", fields: [reporterId], references: [id])
   reportedUser User @relation("ReportedUser", fields: [reportedUserId], references: [id])
+
+  @@index([status])
 }
 
 model Block {
@@ -189,10 +350,41 @@ model Block {
   @@unique([blockerId, blockedId])
 }
 
+// Replays of the same (user, key) return the stored response instead of
+// executing the money-moving action twice.
 model PaymentIdempotency {
   id        String   @id @default(uuid())
-  key       String   @unique
+  userId    String
+  key       String
   action    String
   bookingId String?
+  response  Json?
   createdAt DateTime @default(now())
+
+  @@unique([userId, key])
+}
+
+// Gateway webhooks are at-least-once; this makes handling exactly-once.
+model WebhookEvent {
+  id          String   @id @default(uuid())
+  provider    String
+  eventKey    String   @unique // e.g. "paystack:charge.success:<reference>"
+  receivedAt  DateTime @default(now())
+}
+
+// Append-only record of every privileged admin action.
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String
+  action     String // e.g. user.suspend, dispute.resolve
+  targetType String
+  targetId   String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  actor User @relation(fields: [actorId], references: [id])
+
+  @@index([actorId])
+  @@index([targetType, targetId])
+  @@index([createdAt])
 }

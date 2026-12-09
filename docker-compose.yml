@@ -1,0 +1,32 @@
+# Production-shaped local stack:  docker compose up --build
+# Needs a .env next to this file (copy .env.example). For a quick local run set
+#   JWT_SECRET, DATA_ENCRYPTION_KEY, ADMIN_EMAIL, ADMIN_PASSWORD
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: oja
+      POSTGRES_PASSWORD: oja
+      POSTGRES_DB: oja
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U oja -d oja"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    ports: ["5432:5432"]
+
+  api:
+    build: .
+    env_file: .env
+    environment:
+      NODE_ENV: development # use production only with real Paystack/Resend keys and https portal URLs
+      DATABASE_URL: postgresql://oja:oja@db:5432/oja
+      PORT: "3001"
+    depends_on:
+      db: { condition: service_healthy }
+    ports: ["3001:3001"]
+    restart: unless-stopped
+
+volumes:
+  pgdata:

@@ -1,15 +1,7 @@
 import { Module } from '@nestjs/common';
+import { ChatController } from './chat.controller';
 import { ChatGateway } from './chat.gateway';
-import { PrismaModule } from '../prisma/prisma.module';
-import { JwtModule } from '@nestjs/jwt';
+import { ChatService } from './chat.service';
 
-@Module({
-  imports: [
-    PrismaModule,
-    JwtModule.register({
-      secret: 'oja-secret-key-change-in-prod',
-    }),
-  ],
-  providers: [ChatGateway],
-})
+@Module({ controllers: [ChatController], providers: [ChatService, ChatGateway], exports: [ChatService] })
 export class ChatModule {}

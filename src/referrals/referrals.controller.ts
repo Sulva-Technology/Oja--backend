@@ -1,25 +1,30 @@
-import { Controller, Post, Get, UseGuards } from '@nestjs/common';
+import { Controller, Get, HttpCode, Post, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ReferralsService } from './referrals.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { RolesGuard } from '../auth/roles.guard';
+import { Roles } from '../auth/roles.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
-import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
+import { AuthUser } from '../auth/auth.types';
 
 @ApiTags('Referrals')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('buyer', 'worker')
 @Controller('referrals')
 export class ReferralsController {
-  constructor(private referralsService: ReferralsService) {}
+  constructor(private readonly referrals: ReferralsService) {}
 
   @Post('generate')
-  @ApiOperation({ summary: 'Generate or get referral code' })
-  generateCode(@CurrentUser() user: any) {
-    return this.referralsService.generateCode(user.userId);
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Get (or create) my referral code' })
+  generate(@CurrentUser() user: AuthUser) {
+    return this.referrals.generateCode(user.userId);
   }
 
   @Get('me')
-  @ApiOperation({ summary: 'Get my referral stats' })
-  getMyReferrals(@CurrentUser() user: any) {
-    return this.referralsService.getMyReferrals(user.userId);
+  @ApiOperation({ summary: 'My referral stats' })
+  me(@CurrentUser() user: AuthUser) {
+    return this.referrals.getMyReferrals(user.userId);
   }
 }
