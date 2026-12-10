@@ -1,5 +1,7 @@
 # What only the operator can do (and exactly how)
 
+> Deploying? Start with **[deploy/DEPLOY.md](../deploy/DEPLOY.md)**: staging stack, backups, smoke test and the staged launch plan.
+
 Everything below needs an account, a key, a legal signature or a decision that cannot live in code. None of it is
 blocked: each item says how to finish it.
 

@@ -1,0 +1,125 @@
+# Single-host staging/production stack: Postgres + API + 3 portals + landing site behind Caddy (automatic HTTPS).
+#
+#   cp .env.example .env   # fill every value (see DEPLOY.md)
+#   docker compose --env-file .env up -d --build
+#
+# Expects the five repos checked out side by side (FRONTEND_ROOT defaults to the parent of the backend checkout):
+#   <root>/Oja--backend  <root>/Oja-Marketplace  <root>/Oja-worker-s-portal  <root>/Oja-Admin-portal  <root>/Oja-landing-page
+# Only Caddy publishes ports (80/443). The database and API are reachable from the portals on the private network only;
+# Caddy exposes just the payment webhook and health endpoints of the API to the internet.
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "5" }
+
+x-portal-env: &portal-env
+  OJA_API_URL: http://api:3001/api/v1
+
+services:
+  db:
+    image: postgres:16-alpine
+    <<: *hardening
+    cap_drop: []            # postgres needs to chown/setuid on first start
+    security_opt: []
+    environment:
+      POSTGRES_USER: oja
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: oja
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U oja -d oja"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: { context: .., dockerfile: Dockerfile }
+    <<: *hardening
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+      TRUST_PROXY: "1"
+      DATABASE_URL: postgresql://oja:${POSTGRES_PASSWORD}@db:5432/oja
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:?set DATA_ENCRYPTION_KEY}
+      CORS_ORIGINS: https://app.${DOMAIN},https://partners.${DOMAIN},https://admin.${DOMAIN}
+      BUYER_PORTAL_URL: https://app.${DOMAIN:?set DOMAIN}
+      WORKER_PORTAL_URL: https://partners.${DOMAIN}
+      ADMIN_PORTAL_URL: https://admin.${DOMAIN}
+      PAYMENT_PROVIDER: paystack
+      PAYSTACK_SECRET_KEY: ${PAYSTACK_SECRET_KEY:?set PAYSTACK_SECRET_KEY (sk_test_... for staging)}
+      MAIL_PROVIDER: resend
+      RESEND_API_KEY: ${RESEND_API_KEY:?set RESEND_API_KEY}
+      MAIL_FROM: ${MAIL_FROM:?set MAIL_FROM}
+      MIN_BOOKING_AMOUNT: ${MIN_BOOKING_AMOUNT:-500}
+      MAX_BOOKING_AMOUNT: ${MAX_BOOKING_AMOUNT:-50000}   # launch cap; raise it deliberately as trust grows
+      AUTO_RELEASE_HOURS: ${AUTO_RELEASE_HOURS:-72}
+      DEFAULT_COMMISSION_RATE: ${DEFAULT_COMMISSION_RATE:-0.10}
+      SWAGGER_ENABLED: "false"
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?set ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD}
+      ADMIN_NAME: ${ADMIN_NAME:-Oja Admin}
+
+  buyer:
+    build:
+      context: ${FRONTEND_ROOT:-../..}/Oja-Marketplace
+      args:
+        NEXT_PUBLIC_WORKER_PORTAL_URL: https://partners.${DOMAIN}
+        NEXT_PUBLIC_LANDING_URL: https://${DOMAIN}
+        NEXT_PUBLIC_SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
+    <<: *hardening
+    depends_on: { api: { condition: service_healthy } }
+    environment: *portal-env
+
+  worker:
+    build:
+      context: ${FRONTEND_ROOT:-../..}/Oja-worker-s-portal
+      args:
+        NEXT_PUBLIC_BUYER_PORTAL_URL: https://app.${DOMAIN}
+        NEXT_PUBLIC_LANDING_URL: https://${DOMAIN}
+        NEXT_PUBLIC_SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
+    <<: *hardening
+    depends_on: { api: { condition: service_healthy } }
+    environment: *portal-env
+
+  admin:
+    build: { context: "${FRONTEND_ROOT:-../..}/Oja-Admin-portal" }
+    <<: *hardening
+    depends_on: { api: { condition: service_healthy } }
+    environment: *portal-env
+
+  landing:
+    build:
+      context: ${FRONTEND_ROOT:-../..}/Oja-landing-page
+      args:
+        NEXT_PUBLIC_MARKETPLACE_URL: https://app.${DOMAIN}
+        NEXT_PUBLIC_WORKER_PORTAL_URL: https://partners.${DOMAIN}
+        NEXT_PUBLIC_SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
+        NEXT_PUBLIC_LEGAL_FINAL: ${LEGAL_FINAL:-}   # set to 1 only after a lawyer approved /terms and /privacy
+    <<: *hardening
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [api, buyer, worker, admin, landing]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data      # certificates: keep this volume or you will hit Let's Encrypt rate limits
+      - caddy_config:/config
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

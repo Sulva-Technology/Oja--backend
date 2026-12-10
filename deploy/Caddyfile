@@ -1,0 +1,52 @@
+{
+	email {$ACME_EMAIL}
+}
+
+(common) {
+	encode zstd gzip
+	request_body {
+		max_size 8MB
+	}
+}
+
+{$DOMAIN} {
+	import common
+	reverse_proxy landing:3000
+}
+
+www.{$DOMAIN} {
+	redir https://{$DOMAIN}{uri} permanent
+}
+
+app.{$DOMAIN} {
+	import common
+	reverse_proxy buyer:3000
+}
+
+partners.{$DOMAIN} {
+	import common
+	reverse_proxy worker:3000
+}
+
+admin.{$DOMAIN} {
+	import common
+	# Strongly recommended once you have a fixed office/VPN address: only let it in.
+	# @outsiders not remote_ip 203.0.113.10
+	# respond @outsiders "Not found" 404
+	reverse_proxy admin:3000
+}
+
+# The API is never browsed directly: portals call it over the private network. The internet may only reach the Paystack
+# webhook and the health probes; every other path is a 404 (this also keeps Swagger/admin routes off the public edge).
+api.{$DOMAIN} {
+	import common
+	@public {
+		path /api/v1/payments/webhook /api/v1/health /api/v1/health/ready
+	}
+	handle @public {
+		reverse_proxy api:3001
+	}
+	handle {
+		respond "Not found" 404
+	}
+}

@@ -53,6 +53,7 @@ docker compose up --build     # API + Postgres in containers
 2. **Set the environment** (see `.env.example`). With `NODE_ENV=production` the API *will not start* unless all of these are valid:
    `DATABASE_URL`, `JWT_SECRET` (≥32 chars), `DATA_ENCRYPTION_KEY` (`openssl rand -hex 32`), `CORS_ORIGINS` (exact origins, no `*`),
    `PAYSTACK_SECRET_KEY`, `RESEND_API_KEY`, and `https://` `*_PORTAL_URL`s. Back up `DATA_ENCRYPTION_KEY` — losing it disables everyone's 2FA.
+   Single-host staging/production bundle (Compose + Caddy auto-HTTPS + backups + smoke test): see [`deploy/DEPLOY.md`](deploy/DEPLOY.md).
 3. **Run the container** (`Dockerfile`). On start it runs `prisma migrate deploy` (safe with several replicas), seeds categories and the first admin
    (`ADMIN_EMAIL` / `ADMIN_PASSWORD`, only if absent), then serves. Health: `GET /api/v1/health` (liveness), `/api/v1/health/ready` (DB).
    Behind a proxy set `TRUST_PROXY=1` so rate limiting sees real client IPs.
