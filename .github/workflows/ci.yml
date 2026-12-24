@@ -29,3 +29,39 @@ jobs:
       - run: npm run lint
       - run: npm run build
       - run: npm test
+
+  # Builds the production image and starts it on an empty database, with made-up keys that reach nothing.
+  image:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: oja
+          POSTGRES_PASSWORD: oja
+          POSTGRES_DB: oja
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t oja-api .
+      - name: Start it as production
+        run: |
+          docker run -d --name api --network host \
+            -e DATABASE_URL=postgresql://oja:oja@localhost:5432/oja \
+            -e JWT_SECRET=ci-only-not-a-real-secret-0123456789 \
+            -e PAYMENTS_PROVIDER=stripe -e STRIPE_SECRET_KEY=placeholder -e STRIPE_WEBHOOK_SECRET=placeholder \
+            -e SMTP_URL=smtp://localhost:2525 \
+            -e API_URL=https://api.example.com -e MARKETPLACE_URL=https://example.com \
+            -e WORKER_URL=https://work.example.com -e ADMIN_URL=https://admin.example.com \
+            -e LANDING_URL=https://www.example.com oja-api
+          for i in $(seq 30); do curl -fs localhost:3001/api/v1/health/ready && break; sleep 2; done
+          curl -fs localhost:3001/api/v1/health/ready
+      - name: First-run commands
+        run: |
+          docker exec api npm run db:seed
+          docker exec -e ADMIN_EMAIL=admin@example.com -e ADMIN_PASSWORD=ci-only-password-1 api npm run admin:create
+          curl -fs localhost:3001/api/v1/categories | grep -q Cleaning
+      - if: always()
+        run: docker logs api
