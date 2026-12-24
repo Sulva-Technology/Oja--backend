@@ -1,198 +1,584 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlite"
-  url      = "file:./dev.db"
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// All money is stored as integer cents.
+
+enum Role {
+  buyer
+  worker
+  admin
+}
+
+enum AdminTier {
+  super_admin
+  support_agent
+  finance
+  moderator
+}
+
+enum UserStatus {
+  active
+  suspended
+  banned
+  deactivated
+  deleted
+}
+
+enum VerificationStatus {
+  unsubmitted
+  pending
+  approved
+  rejected
+}
+
+enum PriceUnit {
+  hour
+  fixed
+}
+
+enum BookingStatus {
+  awaiting_payment // created, buyer has not paid yet
+  pending // paid and held, waiting for the worker to accept
+  accepted // worker committed to the job
+  delivered // worker marked the job done, waiting for the buyer to approve
+  completed // approved (or auto-released), worker is paid
+  disputed // money frozen until an admin resolves it
+  declined // worker said no, buyer refunded
+  cancelled // cancelled or never paid
+}
+
+enum EscrowStatus {
+  unpaid
+  held
+  released
+  refunded
+  split
+}
+
+enum PaymentStatus {
+  pending
+  succeeded
+  expired
+}
+
+// Outgoing money (refunds and worker transfers) is recorded first and sent second,
+// so a crash or a provider outage can never lose or duplicate it.
+enum TransferStatus {
+  pending
+  processing
+  blocked // the worker has not finished payout setup
+  done
+}
+
+enum JobStatus {
+  open
+  assigned
+  closed
+}
+
+enum ApplicationStatus {
+  pending
+  accepted
+  rejected
+  withdrawn
+}
+
+enum DisputeStatus {
+  open
+  in_review
+  resolved
+}
+
+enum DisputeOutcome {
+  refund
+  release
+  split
+}
+
+enum FileKind {
+  avatar
+  portfolio
+  verification
+}
+
+enum ReportStatus {
+  pending
+  removed
+  escalated
+  dismissed
+}
+
+enum TicketStatus {
+  open
+  closed
 }
 
 model User {
-  id                String    @id @default(uuid())
-  email             String    @unique
-  password          String
-  role              String    @default("buyer") // buyer, worker, admin
-  twoFactorSecret   String?
-  twoFactorEnabled  Boolean   @default(false)
-  resetToken        String?
-  resetTokenExpires DateTime?
-  deletedAt         DateTime?
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  id              String     @id @default(uuid())
+  email           String     @unique
+  passwordHash    String
+  name            String
+  phone           String?
+  role            Role       @default(buyer)
+  status          UserStatus @default(active)
+  statusReason    String?
+  avatarFileId    String?
+  addressLine     String?
+  city            String?
+  state           String?
+  zip             String?
+  emailVerifiedAt DateTime?
+  referralCode    String     @unique
 
-  buyerProfile  BuyerProfile?
+  twoFactorSecret  String?
+  twoFactorEnabled Boolean @default(false)
+
+  emailCodeHash     String?
+  emailCodeExpires  DateTime?
+  emailCodeAttempts Int       @default(0)
+  resetCodeHash     String?
+  resetCodeExpires  DateTime?
+  resetCodeAttempts Int       @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
   workerProfile WorkerProfile?
   adminProfile  AdminProfile?
 
-  bookingsAsBuyer  Booking[] @relation("BuyerBookings")
-  bookingsAsWorker Booking[] @relation("WorkerBookings")
+  sessions            Session[]
+  files               StoredFile[]
+  bookingsAsBuyer     Booking[]                @relation("BuyerBookings")
+  bookingsAsWorker    Booking[]                @relation("WorkerBookings")
+  jobs                Job[]
+  applications        JobApplication[]
+  payouts             Payout[]
+  buyerConversations  Conversation[]           @relation("BuyerConversations")
+  workerConversations Conversation[]           @relation("WorkerConversations")
+  messages            Message[]
+  notifications       Notification[]
+  notificationPrefs   NotificationPreference[]
+  reviewsWritten      Review[]                 @relation("ReviewAuthor")
+  reviewsReceived     Review[]                 @relation("ReviewSubject")
+  referralsMade       Referral[]               @relation("Referrer")
+  referredBy          Referral?                @relation("Referred")
+  reportsMade         Report[]                 @relation("Reporter")
+  reportsReceived     Report[]                 @relation("Reported")
+  blocksMade          Block[]                  @relation("Blocker")
+  blocksReceived      Block[]                  @relation("Blocked")
+  disputesOpened      Dispute[]
+  disputeMessages     DisputeMessage[]
+  tickets             SupportTicket[]
+  adminActions        AdminAction[]
 
-  sentMessages      Message[]                @relation("SentMessages")
-  receivedMessages  Message[]                @relation("ReceivedMessages")
-  refreshTokens     RefreshToken[]
-  notificationPrefs NotificationPreference[]
-  referralsMade     Referral[]               @relation("Referrer")
-  referralsReceived Referral[]               @relation("ReferredUser")
-  reportsMade       Report[]                 @relation("Reporter")
-  reportsReceived   Report[]                 @relation("ReportedUser")
-  blocksMade        Block[]                  @relation("Blocker")
-  blocksReceived    Block[]                  @relation("Blocked")
+  @@index([role, status])
 }
 
-model BuyerProfile {
-  id     String @id @default(uuid())
-  userId String @unique
-  user   User   @relation(fields: [userId], references: [id])
+model Session {
+  id           String   @id @default(uuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash    String
+  previousHash String?
+  rotatedAt    DateTime @default(now())
+  userAgent    String?
+  createdAt    DateTime @default(now())
+  expiresAt    DateTime
+
+  @@index([userId])
 }
 
 model WorkerProfile {
-  id                 String  @id @default(uuid())
-  userId             String  @unique
-  user               User    @relation(fields: [userId], references: [id])
-  skills             String?
+  userId             String             @id
+  user               User               @relation(fields: [userId], references: [id])
+  headline           String?
   bio                String?
-  pricing            Float?
-  serviceRadius      Float?
-  verificationStatus String  @default("pending") // pending, approved, rejected
+  isAvailable        Boolean            @default(true)
+  serviceRadius      Int                @default(15) // miles
+  verificationStatus VerificationStatus @default(unsubmitted)
+  verificationFileId String?
+  verificationNote   String?
+  verificationSentAt DateTime?
+  payoutAccountId    String?            @unique
+  payoutsEnabled     Boolean            @default(false)
+  ratingAvg          Float              @default(0)
+  ratingCount        Int                @default(0)
+  completedJobs      Int                @default(0)
+
+  services  WorkerService[]
+  portfolio PortfolioItem[]
+  timeOff   TimeOff[]
+
+  @@index([verificationStatus])
 }
 
 model AdminProfile {
-  id             String @id @default(uuid())
-  userId         String @unique
-  user           User   @relation(fields: [userId], references: [id])
-  permissionTier String @default("moderator") // super_admin, support_agent, finance, moderator
+  userId String    @id
+  user   User      @relation(fields: [userId], references: [id])
+  tier   AdminTier @default(moderator)
 }
 
 model ServiceCategory {
-  id             String    @id @default(uuid())
-  name           String
-  commissionRate Float     @default(0.10) // 10%
-  bookings       Booking[]
+  id            String          @id @default(uuid())
+  name          String          @unique
+  icon          String?
+  commissionBps Int             @default(1000) // 1000 = 10%
+  active        Boolean         @default(true)
+  createdAt     DateTime        @default(now())
+  services      WorkerService[]
+  bookings      Booking[]
+  jobs          Job[]
+}
+
+model WorkerService {
+  id          String          @id @default(uuid())
+  workerId    String
+  worker      WorkerProfile   @relation(fields: [workerId], references: [userId], onDelete: Cascade)
+  categoryId  String
+  category    ServiceCategory @relation(fields: [categoryId], references: [id])
+  title       String
+  description String?
+  priceCents  Int
+  unit        PriceUnit       @default(hour)
+  active      Boolean         @default(true)
+  createdAt   DateTime        @default(now())
+  bookings    Booking[]
+
+  @@index([workerId])
+  @@index([categoryId, active])
+}
+
+model PortfolioItem {
+  id        String        @id @default(uuid())
+  workerId  String
+  worker    WorkerProfile @relation(fields: [workerId], references: [userId], onDelete: Cascade)
+  fileId    String        @unique
+  title     String
+  category  String?
+  createdAt DateTime      @default(now())
+
+  @@index([workerId])
+}
+
+model TimeOff {
+  id       String        @id @default(uuid())
+  workerId String
+  worker   WorkerProfile @relation(fields: [workerId], references: [userId], onDelete: Cascade)
+  title    String
+  startsAt DateTime
+  endsAt   DateTime
+
+  @@index([workerId, startsAt])
+}
+
+model StoredFile {
+  id        String   @id @default(uuid())
+  ownerId   String
+  owner     User     @relation(fields: [ownerId], references: [id])
+  kind      FileKind
+  mimeType  String
+  size      Int
+  data      Bytes
+  createdAt DateTime @default(now())
+
+  @@index([ownerId])
+}
+
+model Job {
+  id           String           @id @default(uuid())
+  buyerId      String
+  buyer        User             @relation(fields: [buyerId], references: [id])
+  categoryId   String
+  category     ServiceCategory  @relation(fields: [categoryId], references: [id])
+  title        String
+  description  String?
+  addressLine  String?
+  city         String
+  state        String
+  zip          String
+  budgetCents  Int?
+  scheduledAt  DateTime
+  status       JobStatus        @default(open)
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  applications JobApplication[]
+
+  @@index([status, createdAt])
+  @@index([buyerId])
+}
+
+model JobApplication {
+  id         String            @id @default(uuid())
+  jobId      String
+  job        Job               @relation(fields: [jobId], references: [id])
+  workerId   String
+  worker     User              @relation(fields: [workerId], references: [id])
+  message    String
+  priceCents Int
+  status     ApplicationStatus @default(pending)
+  createdAt  DateTime          @default(now())
+  bookings   Booking[]
+
+  @@unique([jobId, workerId])
+  @@index([workerId])
 }
 
 model Booking {
-  id            String    @id @default(uuid())
-  buyerId       String
-  workerId      String
-  serviceId     String
-  status        String    @default("pending") // pending, accepted, completed, disputed
-  scheduledDate DateTime
-  price         Float
-  escrowStatus  String    @default("held") // held, released, refunded
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
-  deletedAt     DateTime?
+  id               String          @id @default(uuid())
+  buyerId          String
+  buyer            User            @relation("BuyerBookings", fields: [buyerId], references: [id])
+  workerId         String
+  worker           User            @relation("WorkerBookings", fields: [workerId], references: [id])
+  categoryId       String
+  category         ServiceCategory @relation(fields: [categoryId], references: [id])
+  serviceId        String?
+  service          WorkerService?  @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  applicationId    String?
+  application      JobApplication? @relation(fields: [applicationId], references: [id])
+  title            String
+  notes            String?
+  addressLine      String
+  city             String
+  state            String
+  zip              String
+  scheduledAt      DateTime
+  hours            Float?
+  priceCents       Int
+  commissionBps    Int
+  status           BookingStatus   @default(awaiting_payment)
+  escrowStatus     EscrowStatus    @default(unpaid)
+  paymentExpiresAt DateTime?
+  acceptedAt       DateTime?
+  deliveredAt      DateTime?
+  autoReleaseAt    DateTime?
+  completedAt      DateTime?
+  cancelReason     String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
 
-  buyer        User            @relation("BuyerBookings", fields: [buyerId], references: [id])
-  worker       User            @relation("WorkerBookings", fields: [workerId], references: [id])
-  service      ServiceCategory @relation(fields: [serviceId], references: [id])
-  transactions Transaction[]
-  reviews      Review[]
+  payment Payment?
+  refund  Refund?
+  payout  Payout?
+  dispute Dispute?
+  reviews Review[]
+
+  @@index([buyerId, createdAt])
+  @@index([workerId, scheduledAt])
+  @@index([status, autoReleaseAt])
 }
 
-model Message {
-  id             String   @id @default(uuid())
-  senderId       String
-  receiverId     String
-  conversationId String
-  content        String
-  timestamp      DateTime @default(now())
-
-  sender   User @relation("SentMessages", fields: [senderId], references: [id])
-  receiver User @relation("ReceivedMessages", fields: [receiverId], references: [id])
+model Payment {
+  id              String        @id @default(uuid())
+  bookingId       String        @unique
+  booking         Booking       @relation(fields: [bookingId], references: [id])
+  amountCents     Int
+  status          PaymentStatus @default(pending)
+  sessionId       String?       @unique
+  checkoutUrl     String?
+  paymentIntentId String?       @unique
+  chargeId        String?
+  paidAt          DateTime?
+  createdAt       DateTime      @default(now())
 }
 
-model Transaction {
-  id           String   @id @default(uuid())
-  bookingId    String
-  amount       Float
-  commission   Float
-  payoutStatus String   @default("pending") // pending, paid, refunded
-  gatewayRef   String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+model Refund {
+  id          String         @id @default(uuid())
+  bookingId   String         @unique
+  booking     Booking        @relation(fields: [bookingId], references: [id])
+  amountCents Int
+  status      TransferStatus @default(pending)
+  providerRef String?
+  attempts    Int            @default(0)
+  lastError   String?
+  claimedAt   DateTime?
+  createdAt   DateTime       @default(now())
+  doneAt      DateTime?
 
-  booking Booking @relation(fields: [bookingId], references: [id])
+  @@index([status])
+}
+
+model Payout {
+  id              String         @id @default(uuid())
+  bookingId       String         @unique
+  booking         Booking        @relation(fields: [bookingId], references: [id])
+  workerId        String
+  worker          User           @relation(fields: [workerId], references: [id])
+  amountCents     Int
+  commissionCents Int
+  status          TransferStatus @default(pending)
+  providerRef     String?
+  attempts        Int            @default(0)
+  lastError       String?
+  claimedAt       DateTime?
+  createdAt       DateTime       @default(now())
+  doneAt          DateTime?
+
+  @@index([status])
+  @@index([workerId, createdAt])
+}
+
+model Dispute {
+  id          String           @id @default(uuid())
+  bookingId   String           @unique
+  booking     Booking          @relation(fields: [bookingId], references: [id])
+  openedById  String?
+  openedBy    User?            @relation(fields: [openedById], references: [id])
+  category    String
+  status      DisputeStatus    @default(open)
+  outcome     DisputeOutcome?
+  refundCents Int?
+  resolution  String?
+  chargeback  Boolean          @default(false)
+  createdAt   DateTime         @default(now())
+  resolvedAt  DateTime?
+  messages    DisputeMessage[]
+
+  @@index([status, createdAt])
+}
+
+model DisputeMessage {
+  id        String   @id @default(uuid())
+  disputeId String
+  dispute   Dispute  @relation(fields: [disputeId], references: [id])
+  authorId  String?
+  author    User?    @relation(fields: [authorId], references: [id])
+  content   String
+  createdAt DateTime @default(now())
+
+  @@index([disputeId, createdAt])
 }
 
 model Review {
-  id           String    @id @default(uuid())
-  bookingId    String
-  rating       Int
-  comment      String?
-  reviewerRole String // buyer, worker
-  createdAt    DateTime  @default(now())
-  deletedAt    DateTime?
+  id        String    @id @default(uuid())
+  bookingId String
+  booking   Booking   @relation(fields: [bookingId], references: [id])
+  authorId  String
+  author    User      @relation("ReviewAuthor", fields: [authorId], references: [id])
+  subjectId String
+  subject   User      @relation("ReviewSubject", fields: [subjectId], references: [id])
+  rating    Int
+  comment   String?
+  removedAt DateTime?
+  createdAt DateTime  @default(now())
 
-  booking Booking @relation(fields: [bookingId], references: [id])
+  @@unique([bookingId, authorId])
+  @@index([subjectId, createdAt])
 }
 
-model RefreshToken {
-  id        String   @id @default(uuid())
-  token     String   @unique
+model Conversation {
+  id            String    @id @default(uuid())
+  buyerId       String
+  buyer         User      @relation("BuyerConversations", fields: [buyerId], references: [id])
+  workerId      String
+  worker        User      @relation("WorkerConversations", fields: [workerId], references: [id])
+  lastMessageAt DateTime  @default(now())
+  createdAt     DateTime  @default(now())
+  messages      Message[]
+
+  @@unique([buyerId, workerId])
+  @@index([workerId])
+}
+
+model Message {
+  id             String       @id @default(uuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id])
+  senderId       String
+  sender         User         @relation(fields: [senderId], references: [id])
+  content        String
+  readAt         DateTime?
+  createdAt      DateTime     @default(now())
+
+  @@index([conversationId, createdAt])
+}
+
+model Notification {
+  id        String    @id @default(uuid())
   userId    String
-  user      User     @relation(fields: [userId], references: [id])
-  expiresAt DateTime
-  createdAt DateTime @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String
+  title     String
+  body      String
+  link      String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, createdAt])
 }
 
 model NotificationPreference {
   id        String  @id @default(uuid())
   userId    String
-  channel   String // push, email, sms
-  eventType String // e.g., booking_created, message_received
-  enabled   Boolean @default(true)
-  user      User    @relation(fields: [userId], references: [id])
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  eventType String // bookings, messages, payments
+  email     Boolean @default(true)
 
-  @@unique([userId, channel, eventType])
+  @@unique([userId, eventType])
 }
 
 model Referral {
-  id             String   @id @default(uuid())
-  referrerId     String
-  code           String   @unique
-  referredUserId String?  @unique
-  status         String   @default("pending") // pending, completed
-  rewardStatus   String   @default("pending") // pending, paid
-  createdAt      DateTime @default(now())
+  id          String    @id @default(uuid())
+  referrerId  String
+  referrer    User      @relation("Referrer", fields: [referrerId], references: [id])
+  referredId  String    @unique
+  referred    User      @relation("Referred", fields: [referredId], references: [id])
+  completedAt DateTime? // set when the referred person finishes their first booking
+  createdAt   DateTime  @default(now())
 
-  referrer     User  @relation("Referrer", fields: [referrerId], references: [id])
-  referredUser User? @relation("ReferredUser", fields: [referredUserId], references: [id])
+  @@index([referrerId])
 }
 
 model Report {
-  id             String   @id @default(uuid())
-  reporterId     String
-  reportedUserId String
-  reason         String
-  context        String // profile, chat, review
-  status         String   @default("pending") // pending, reviewed, dismissed
-  reviewedBy     String?
-  createdAt      DateTime @default(now())
+  id         String       @id @default(uuid())
+  reporterId String
+  reporter   User         @relation("Reporter", fields: [reporterId], references: [id])
+  reportedId String
+  reported   User         @relation("Reported", fields: [reportedId], references: [id])
+  reason     String
+  context    String // profile, message, review
+  reviewId   String?
+  status     ReportStatus @default(pending)
+  createdAt  DateTime     @default(now())
 
-  reporter     User @relation("Reporter", fields: [reporterId], references: [id])
-  reportedUser User @relation("ReportedUser", fields: [reportedUserId], references: [id])
+  @@index([status, createdAt])
 }
 
 model Block {
-  id        String   @id @default(uuid())
   blockerId String
+  blocker   User     @relation("Blocker", fields: [blockerId], references: [id])
   blockedId String
+  blocked   User     @relation("Blocked", fields: [blockedId], references: [id])
   createdAt DateTime @default(now())
 
-  blocker User @relation("Blocker", fields: [blockerId], references: [id])
-  blocked User @relation("Blocked", fields: [blockedId], references: [id])
-
-  @@unique([blockerId, blockedId])
+  @@id([blockerId, blockedId])
 }
 
-model PaymentIdempotency {
+model SupportTicket {
+  id        String       @id @default(uuid())
+  userId    String
+  user      User         @relation(fields: [userId], references: [id])
+  subject   String
+  message   String
+  status    TicketStatus @default(open)
+  createdAt DateTime     @default(now())
+
+  @@index([status, createdAt])
+}
+
+model AdminAction {
   id        String   @id @default(uuid())
-  key       String   @unique
+  adminId   String
+  admin     User     @relation(fields: [adminId], references: [id])
   action    String
-  bookingId String?
+  target    String
+  detail    String?
   createdAt DateTime @default(now())
+
+  @@index([createdAt])
 }

@@ -1,80 +1,35 @@
-import { 
-  WebSocketGateway, 
-  SubscribeMessage, 
-  MessageBody, 
-  ConnectedSocket, 
-  WebSocketServer,
-  OnGatewayConnection,
-  OnGatewayDisconnect
-} from '@nestjs/websockets';
-import { Server, Socket } from 'socket.io';
-import { PrismaService } from '../prisma/prisma.service';
 import { JwtService } from '@nestjs/jwt';
+import { OnGatewayConnection, OnGatewayInit, WebSocketGateway } from '@nestjs/websockets';
+import type { Server, Socket } from 'socket.io';
+import type { AccessPayload } from '../auth/jwt.strategy';
+import { allowedOrigins } from '../config';
+import { RealtimeService } from '../notifications/realtime.service';
+import { PrismaService } from '../prisma/prisma.service';
 
-@WebSocketGateway({ cors: true })
-export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
-  @WebSocketServer()
-  server!: Server;
+/** Delivers events to signed-in people. Messages are sent over HTTP; nothing is accepted from the socket. */
+@WebSocketGateway({ cors: { origin: allowedOrigins } })
+export class ChatGateway implements OnGatewayInit, OnGatewayConnection {
+  constructor(private jwt: JwtService, private prisma: PrismaService, private realtime: RealtimeService) {}
 
-  constructor(
-    private prisma: PrismaService,
-    private jwtService: JwtService
-  ) {}
-
-  async handleConnection(client: Socket) {
-    try {
-      const token = client.handshake.auth.token?.split(' ')[1];
-      if (!token) throw new Error('No token');
-      
-      const decoded = this.jwtService.verify(token);
-      client.data.user = decoded;
-      console.log(`Client connected: ${client.id} - User: ${decoded.sub}`);
-    } catch (_e) {
-      client.disconnect();
-    }
+  afterInit(server: Server) {
+    this.realtime.attach(server);
+    server.use((socket, next) => {
+      this.authenticate(socket).then(() => next(), () => next(new Error('unauthorized')));
+    });
   }
 
-  handleDisconnect(client: Socket) {
-    console.log(`Client disconnected: ${client.id}`);
+  private async authenticate(socket: Socket) {
+    const payload = this.jwt.verify<AccessPayload>(String(socket.handshake.auth?.token ?? ''));
+    if (payload.use !== 'access') throw new Error();
+    const session = await this.prisma.session.findUnique({
+      where: { id: payload.sid }, include: { user: { select: { status: true } } },
+    });
+    if (!session || session.userId !== payload.sub || session.user.status !== 'active') throw new Error();
+    socket.data.userId = payload.sub;
+    socket.data.sessionId = payload.sid;
   }
 
-  @SubscribeMessage('sendMessage')
-  async handleMessage(
-    @MessageBody() data: { receiverId: string, conversationId: string, content: string },
-    @ConnectedSocket() client: Socket
-  ) {
-    const senderId = client.data.user.sub;
-    
-    // Check for blocks
-    const block = await this.prisma.block.findFirst({
-      where: {
-        OR: [
-          { blockerId: senderId, blockedId: data.receiverId },
-          { blockerId: data.receiverId, blockedId: senderId }
-        ]
-      }
-    });
-
-    if (block) {
-      // Typically we'd emit an error event back to the sender
-      client.emit('error', 'Cannot send message to this user.');
-      return;
-    }
-
-    // Save to DB
-    const message = await this.prisma.message.create({
-      data: {
-        senderId,
-        receiverId: data.receiverId,
-        conversationId: data.conversationId,
-        content: data.content,
-      },
-    });
-
-    // Broadcast to the conversation room or directly if implemented
-    this.server.emit(`newMessage_${data.conversationId}`, message);
-    
-    return message;
+  async handleConnection(socket: Socket) {
+    await socket.join([`user:${socket.data.userId}`, `session:${socket.data.sessionId}`]);
   }
 }
-

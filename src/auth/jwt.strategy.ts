@@ -1,23 +1,46 @@
-import { ExtractJwt, Strategy } from 'passport-jwt';
-import { PassportStrategy } from '@nestjs/passport';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
-import { UsersService } from '../users/users.service';
+import { PassportStrategy } from '@nestjs/passport';
+import { ExtractJwt, Strategy } from 'passport-jwt';
+import { config } from '../config';
+import { PrismaService } from '../prisma/prisma.service';
+import { AuthUser } from './guards';
+
+export interface AccessPayload {
+  sub: string;
+  sid: string;
+  use: 'access';
+}
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-  constructor(private usersService: UsersService) {
+  constructor(private prisma: PrismaService) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey: 'oja-secret-key-change-in-prod', // Ideally from config
+      secretOrKey: config.jwtSecret,
+      algorithms: ['HS256'],
     });
   }
 
-  async validate(payload: any) {
-    const user = await this.usersService.findById(payload.sub);
-    if (!user) {
+  /** Checks the session on every request, so signing out or suspending takes effect at once. */
+  async validate(payload: AccessPayload): Promise<AuthUser> {
+    if (payload.use !== 'access') throw new UnauthorizedException();
+    const session = await this.prisma.session.findUnique({
+      where: { id: payload.sid },
+      include: { user: { include: { adminProfile: true } } },
+    });
+    if (!session || session.userId !== payload.sub || session.user.status !== 'active') {
       throw new UnauthorizedException();
     }
-    return { userId: user.id, email: user.email, role: user.role };
+    const u = session.user;
+    return {
+      id: u.id,
+      email: u.email,
+      name: u.name,
+      role: u.role,
+      sessionId: session.id,
+      emailVerified: Boolean(u.emailVerifiedAt),
+      tier: u.role === 'admin' ? (u.adminProfile?.tier ?? null) : null,
+    };
   }
 }
